@@ -2,6 +2,7 @@ import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
+import { installationId } from "@/lib/validation";
 import { ApiError, json, readBody, route } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
@@ -11,7 +12,7 @@ import { decryptSecret, parseMasterKey, parseQrPayload, verifyQrToken } from "@/
 import { claimDeviceInstallation } from "@/lib/device-installation";
 
 const ATTEMPT_TTL_SECONDS = 45;
-const schema = z.object({ qrPayload: z.string().min(10).max(200), installationId: z.string().min(16).max(64) });
+const schema = z.strictObject({ qrPayload: z.string().min(10).max(200), installationId });
 
 /**
  * Step 1 of the two-step handshake. The projector QR is SHARED and reusable inside its validity
@@ -24,6 +25,25 @@ export const POST = route(async (req) => {
   const { qrPayload, installationId } = await readBody(req, schema);
   const db = adminClient();
 
+  const parsed = parseQrPayload(qrPayload);
+  if (!parsed) { await badQr(actor.id, "malformed"); throw new ApiError(400, "invalid_qr", "That is not an attendance QR code."); }
+
+  const { data: session } = await db
+    .from("sessions").select("id, subject_id, group_id, section_number, status, qr_secret_enc, qr_period_seconds, subject:subjects(code, name), hall:halls(name, max_gps_accuracy_meters)")
+    .eq("id", parsed.sessionId).maybeSingle();
+  if (!session) { await badQr(actor.id, "unknown_session"); throw new ApiError(400, "invalid_qr", "That is not an attendance QR code."); }
+
+  const verdict = verifyQrToken({
+    payload: qrPayload, sessionId: session.id, nowMs: Date.now(), periodSeconds: session.qr_period_seconds,
+    secret: decryptSecret(session.qr_secret_enc, parseMasterKey(serverEnv().QR_MASTER_KEY)),
+  });
+  if (!verdict.ok) {
+    await badQr(actor.id, verdict.reason, session.id);
+    if (verdict.reason === "expired") throw new ApiError(400, "qr_expired", "That code has already changed. Scan the code on the screen again.");
+    throw new ApiError(400, "invalid_qr", "That is not a valid attendance QR code.");
+  }
+
+  // The device is claimed only AFTER the QR is proven valid, so malformed or forged requests can never bind a browser to an account.
   const device = await claimDeviceInstallation(actor.id, installationId);
   if (device.outcome !== "created" && device.outcome !== "existing") {
     await audit(actor.id, "device.attendance_blocked", "device_installation", device.deviceInstallationId, { reason: device.outcome });
@@ -40,33 +60,18 @@ export const POST = route(async (req) => {
     throw new ApiError(403, code, message);
   }
 
-  const parsed = parseQrPayload(qrPayload);
-  if (!parsed) { await badQr(actor.id, "malformed"); throw new ApiError(400, "invalid_qr", "That is not an attendance QR code."); }
-
-  const { data: session } = await db
-    .from("sessions").select("id, subject_id, group_id, status, qr_secret_enc, qr_period_seconds, subject:subjects(code, name), hall:halls(name, max_gps_accuracy_meters)")
-    .eq("id", parsed.sessionId).maybeSingle();
-  if (!session) { await badQr(actor.id, "unknown_session"); throw new ApiError(400, "invalid_qr", "That is not an attendance QR code."); }
-
-  const verdict = verifyQrToken({
-    payload: qrPayload, sessionId: session.id, nowMs: Date.now(), periodSeconds: session.qr_period_seconds,
-    secret: decryptSecret(session.qr_secret_enc, parseMasterKey(serverEnv().QR_MASTER_KEY)),
-  });
-  if (!verdict.ok) {
-    await badQr(actor.id, verdict.reason, session.id);
-    if (verdict.reason === "expired") throw new ApiError(400, "qr_expired", "That code has already changed. Scan the code on the screen again.");
-    throw new ApiError(400, "invalid_qr", "That is not a valid attendance QR code.");
-  }
-
   if (session.status !== "active") throw new ApiError(409, "session_not_active", "Attendance is not open for this session.");
 
   // Eligibility is defined by the explicit session_groups set, not the legacy group_id mirror.
   const { data: selectedGroups } = await db.from("session_groups").select("group_id").eq("session_id", session.id);
   const groupIds = (selectedGroups ?? []).map((row) => row.group_id);
-  const { count: eligible } = groupIds.length
-    ? await db.from("enrollments").select("student_id", { head: true, count: "exact" })
-        .eq("subject_id", session.subject_id).eq("student_id", actor.id).in("group_id", groupIds)
-    : { count: 0 };
+  let eligibilityQuery = db.from("enrollments").select("student_id", { head: true, count: "exact" })
+    .eq("subject_id", session.subject_id).eq("student_id", actor.id).in("group_id", groupIds);
+  if (session.section_number != null) eligibilityQuery = eligibilityQuery.eq("section_number", session.section_number);
+  const { count: eligible, error: eligibilityError } = groupIds.length
+    ? await eligibilityQuery
+    : { count: 0, error: null };
+  if (eligibilityError) throw new ApiError(503, "attendance_unavailable", "Your session eligibility could not be checked. Try again.");
   if (!eligible) {
     await audit(actor.id, "attendance.not_eligible", "session", session.id);
     throw new ApiError(403, "not_eligible", "You can't check in to this session.");

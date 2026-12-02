@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { adminClient } from "@/lib/supabase/admin";
 import { serverEnv } from "@/lib/env";
 import { ApiError, json, route } from "@/lib/http";
@@ -7,8 +7,12 @@ import { audit } from "@/lib/audit";
 /** Daily job (Vercel Cron): purge raw GPS past the retention window and stale rate-limit rows. */
 export const GET = route(async (req) => {
   const secret = serverEnv().CRON_SECRET;
-  const given = (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
-  if (!secret || given.length !== secret.length || !timingSafeEqual(Buffer.from(given), Buffer.from(secret))) throw new ApiError(401, "unauthenticated");
+  const header = req.headers.get("authorization") ?? "";
+  // Only the exact "Bearer <secret>" scheme is accepted. Both sides are hashed first so the comparison is constant-time
+  // regardless of length (a plain length check would leak the secret's length).
+  const given = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const digest = (v: string) => createHash("sha256").update(v).digest();
+  if (!secret || secret.length < 16 || given === null || !timingSafeEqual(digest(given), digest(secret))) throw new ApiError(401, "unauthenticated");
 
   const db = adminClient();
   const days = serverEnv().GPS_RETENTION_DAYS;

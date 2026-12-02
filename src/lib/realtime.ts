@@ -1,5 +1,6 @@
 import "server-only";
 import { adminClient } from "./supabase/admin";
+import { logError } from "./log";
 
 /**
  * Publishes a minimal event to the lecturer's PRIVATE Broadcast topic after the transaction commits.
@@ -13,6 +14,6 @@ export async function broadcastToSession(sessionId: string, event: string, paylo
     await channel.httpSend(event, payload);
     await client.removeChannel(channel);
   } catch (e) {
-    console.warn("[realtime] broadcast failed (non-fatal)", e instanceof Error ? e.message : e);
+    logError("realtime.broadcast_failed_non_fatal", e);
   }
 }

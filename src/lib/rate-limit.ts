@@ -1,6 +1,7 @@
 import "server-only";
 import { adminClient } from "./supabase/admin";
 import { ApiError } from "./http";
+import { logError } from "./log";
 
 /** Postgres-backed fixed-window limiter (shared across serverless instances; no Redis needed for the pilot). */
 export async function rateLimit(key: string, windowSeconds: number, max: number) {
@@ -11,13 +12,8 @@ export async function rateLimit(key: string, windowSeconds: number, max: number)
   });
 
   if (error) {
-    // Keep diagnostics in the server terminal only; never return database internals to the client.
-    console.error("[rate-limit] RPC failed:", {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-      hint: error.hint,
-    });
+    // Keep provider diagnostics server-side and redacted.
+    logError("rate_limit.rpc_failed", error, { code: error.code });
     throw new ApiError(503, "rate_limit_unavailable", "Please try again shortly");
   }
 

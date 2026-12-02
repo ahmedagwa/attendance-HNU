@@ -1,6 +1,6 @@
 import { verifyAuthenticationResponse, type AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
-import { requireActor, type Actor } from "@/lib/auth";
+import { requireActor } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
 import { ApiError, json, readBody, route } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
@@ -8,23 +8,22 @@ import { audit } from "@/lib/audit";
 import { fromBytea } from "@/lib/bytea";
 import { evaluateGeofence } from "@/lib/geo";
 import { guid } from "@/lib/ids";
+import { installationId } from "@/lib/validation";
 import { broadcastToSession } from "@/lib/realtime";
 import { rp } from "@/lib/webauthn";
 import { claimDeviceInstallation } from "@/lib/device-installation";
 
 const MAX_GEO_TRIES = 3;
-const schema = z.object({
+const schema = z.strictObject({
   attemptId: guid,
   assertion: z.looseObject({
     id: z.string().max(1024), rawId: z.string().max(1024), type: z.literal("public-key"),
     response: z.looseObject({ clientDataJSON: z.string().max(4096), authenticatorData: z.string().max(4096), signature: z.string().max(4096) }),
   }),
   location: z.object({ latitude: z.number(), longitude: z.number(), accuracy: z.number() }),
-  installationId: z.string().min(16).max(64),
+  installationId,
   submitForReview: z.boolean().default(false),
 });
-
-type Db = ReturnType<typeof adminClient>;
 
 /**
  * Step 2 of the handshake. Order matters:
@@ -40,13 +39,15 @@ export const POST = route(async (req) => {
   const db = adminClient();
   const { rpID, origin } = rp();
 
-  const { data: attempt } = await db.from("attendance_attempts").select("*").eq("id", body.attemptId).eq("student_id", actor.id).maybeSingle();
+  const { data: attempt, error: attemptError } = await db.from("attendance_attempts").select("*").eq("id", body.attemptId).eq("student_id", actor.id).maybeSingle();
+  if (attemptError) throw new ApiError(503, "attendance_unavailable", "Your check-in could not be verified. Try again.");
   if (!attempt || attempt.consumed_at || new Date(attempt.expires_at).getTime() <= Date.now())
     throw new ApiError(400, "attempt_invalid", "This check-in expired. Scan the code on the screen again.");
 
-  const { data: session } = await db.from("sessions")
+  const { data: session, error: sessionError } = await db.from("sessions")
     .select("id, status, subject:subjects(code, name), hall:halls(name, latitude, longitude, allowed_radius_meters, max_gps_accuracy_meters)")
-    .eq("id", attempt.session_id).single();
+    .eq("id", attempt.session_id).maybeSingle();
+  if (sessionError) throw new ApiError(503, "attendance_unavailable", "The session details could not be loaded. Try again.");
   if (!session || session.status !== "active") throw new ApiError(409, "session_not_active", "Attendance is no longer open for this session.");
   const hall = session.hall as unknown as { name: string; latitude: number; longitude: number; allowed_radius_meters: number; max_gps_accuracy_meters: number };
   const subject = session.subject as unknown as { code: string; name: string };
@@ -56,8 +57,9 @@ export const POST = route(async (req) => {
   if (geo.result === "invalid") throw new ApiError(400, "invalid_location", "Your location could not be read. Try again.");
   let forReview = false;
   if (geo.result === "poor_accuracy" || geo.result === "uncertain") {
-    const { data: tries } = await db.rpc("bump_geo_retry", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: MAX_GEO_TRIES });
-    const used = Number(tries ?? MAX_GEO_TRIES);
+    const { data: tries, error: retryError } = await db.rpc("bump_geo_retry", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: MAX_GEO_TRIES });
+    if (retryError || tries == null) throw new ApiError(503, "attendance_unavailable", "Your location retry could not be recorded. Try again.");
+    const used = Number(tries);
     const canReview = used >= 2;
     if (used < MAX_GEO_TRIES && !(body.submitForReview && canReview)) {
       return json({
@@ -69,22 +71,9 @@ export const POST = route(async (req) => {
   }
 
   // 2. WebAuthn
-  const { data: cred } = await db.from("webauthn_credentials").select("*")
+  const { data: cred, error: credentialError } = await db.from("webauthn_credentials").select("*")
     .eq("credential_id", body.assertion.id).eq("user_id", actor.id).is("revoked_at", null).maybeSingle();
-
-  // Safe diagnostics: authenticator flags only; never log the credential ID, challenge, signature,
-  // clientDataJSON, or raw authenticator data.
-  const authenticatorData = Buffer.from(body.assertion.response.authenticatorData, "base64url");
-  const flagsByte = authenticatorData.length >= 33 ? authenticatorData[32] : null;
-  const assertionDiagnostics = {
-    authenticatorDataLength: authenticatorData.length,
-    flagsHex: flagsByte === null ? null : `0x${flagsByte.toString(16).padStart(2, "0")}`,
-    userPresent: flagsByte !== null && (flagsByte & 0x01) !== 0,
-    userVerified: flagsByte !== null && (flagsByte & 0x04) !== 0,
-    backupEligible: flagsByte !== null && (flagsByte & 0x08) !== 0,
-    backedUp: flagsByte !== null && (flagsByte & 0x10) !== 0,
-  };
-  console.info("[webauthn] assertion diagnostics", assertionDiagnostics);
+  if (credentialError) throw new ApiError(503, "passkey_unavailable", "Your passkey could not be checked. Try again.");
 
   let verified = false, newCounter = 0, deviceType: string | undefined, backedUp: boolean | undefined, failure = "unknown credential";
   if (cred) {
@@ -100,26 +89,33 @@ export const POST = route(async (req) => {
     } catch (e) { failure = e instanceof Error ? e.message : "verification error"; }
   }
   if (!verified) {
-    await db.rpc("record_attempt_failure", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 3 });
-    console.warn("[webauthn] assertion verification failed", {
-      reason: failure.slice(0, 160),
-      credentialFound: Boolean(cred),
-      ...assertionDiagnostics,
-    });
-    await audit(actor.id, "attendance.verify_failed", "attempt", attempt.id, {
-      reason: failure.slice(0, 160),
-      credentialFound: Boolean(cred),
-      ...assertionDiagnostics,
-    });
-    if (/counter/i.test(failure)) await flag(db, attempt, actor, "passkey_counter_regression", "high", { credential: cred?.id });
+    if (/counter/i.test(failure)) {
+      const { error: failureError } = await db.rpc("record_attendance_failure_with_flag", {
+        p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 3,
+        p_flag_type: "passkey_counter_regression", p_severity: "high",
+        p_details: { credential: cred?.id ?? null },
+      });
+      if (failureError) throw new ApiError(503, "attendance_unavailable", "The passkey security flag could not be recorded. Try again.");
+    } else {
+      const { error: failureError } = await db.rpc("record_attempt_failure", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 3 });
+      if (failureError) throw new ApiError(503, "attendance_unavailable", "The failed attempt could not be recorded. Try again.");
+    }
+    await audit(actor.id, "attendance.verify_failed", "attempt", attempt.id, { reason: failure.slice(0, 160), credentialFound: Boolean(cred) });
     throw new ApiError(401, "verification_failed", "Passkey verification failed. Try again.");
   }
-  await db.from("webauthn_credentials").update({ sign_count: newCounter, last_used_at: new Date().toISOString(), device_type: deviceType, backed_up: backedUp }).eq("id", cred!.id);
+  const { error: counterError } = await db.from("webauthn_credentials")
+    .update({ sign_count: newCounter, last_used_at: new Date().toISOString(), device_type: deviceType, backed_up: backedUp })
+    .eq("id", cred!.id);
+  if (counterError) throw new ApiError(503, "passkey_unavailable", "Your passkey counter could not be updated. Try again.");
 
   // 3a. Outside the geofence even allowing for GPS error: reject + flag (burns the attempt)
   if (geo.result === "outside") {
-    await db.rpc("record_attempt_failure", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 1 });
-    await flag(db, attempt, actor, "outside_geofence", "high", { distance_m: Math.round(geo.distanceMeters ?? 0), accuracy_m: Math.round(body.location.accuracy) });
+    const { error: failureError } = await db.rpc("record_attendance_failure_with_flag", {
+      p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 1,
+      p_flag_type: "outside_geofence", p_severity: "high",
+      p_details: { distance_m: Math.round(geo.distanceMeters ?? 0), accuracy_m: Math.round(body.location.accuracy) },
+    });
+    if (failureError) throw new ApiError(503, "attendance_unavailable", "The outside-hall attempt and review flag could not be recorded. Try again.");
     await audit(actor.id, "attendance.outside_geofence", "attempt", attempt.id);
     throw new ApiError(403, "outside_geofence", "You don't appear to be in the lecture hall. Ask your lecturer to check you in manually.");
   }
@@ -128,11 +124,14 @@ export const POST = route(async (req) => {
   // A client cannot bypass the login gate by changing its installation ID between steps.
   const inst = await claimDeviceInstallation(actor.id, body.installationId);
   if (inst.outcome !== "created" && inst.outcome !== "existing") {
-    await db.rpc("record_attempt_failure", { p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 1 });
     const flagType = inst.outcome === "revoked" ? "revoked_installation"
       : inst.outcome === "new_installation_requires_admin" ? "unapproved_new_installation"
         : inst.outcome === "installation_identity_changed" ? "installation_identity_changed" : "shared_installation";
-    await flag(db, attempt, actor, flagType, "high", {});
+    const { error: failureError } = await db.rpc("record_attendance_failure_with_flag", {
+      p_attempt_id: attempt.id, p_student_id: actor.id, p_max: 1,
+      p_flag_type: flagType, p_severity: "high", p_details: {},
+    });
+    if (failureError) throw new ApiError(503, "attendance_unavailable", "The device-conflict attempt and review flag could not be recorded. Try again.");
     await audit(actor.id, "attendance.device_conflict", "attempt", attempt.id, { kind: inst.outcome });
     const code = inst.outcome === "owned_by_another_student" ? "device_conflict"
       : inst.outcome === "revoked" ? "device_revoked"
@@ -153,20 +152,17 @@ export const POST = route(async (req) => {
     p_distance: geo.distanceMeters, p_accuracy: body.location.accuracy, p_geo_result: forReview ? geo.result : "ok",
   });
   const out = Array.isArray(data) ? data[0] : data;
-  if (error || !out) throw new Error("commit failed: " + error?.message);
+  if (error || !out) throw new ApiError(503, "attendance_unavailable", "Your attendance could not be committed. Try scanning again.");
 
   switch (out.outcome) {
     case "committed": break;
     case "duplicate_student": throw new ApiError(409, "already_checked_in", "You are already checked in.");
     case "duplicate_installation":
-      await flag(db, attempt, actor, "duplicate_installation", "high", {});
       throw new ApiError(403, "device_conflict", "This device has already been used to check in another account.");
     case "session_closed": throw new ApiError(409, "session_not_active", "Attendance is no longer open for this session.");
     case "not_eligible": throw new ApiError(403, "not_eligible", "You are not enrolled in a group included in this session.");
     default: throw new ApiError(400, "attempt_invalid", "This check-in expired. Scan the code on the screen again.");
   }
-
-  if (forReview) await flag(db, attempt, actor, "geo_uncertain", "medium", { reason: geo.result, distance_m: Math.round(geo.distanceMeters ?? 0), accuracy_m: Math.round(body.location.accuracy) });
 
   const checkedInAt = new Date().toISOString();
   await broadcastToSession(attempt.session_id, "attendance", {
@@ -179,7 +175,4 @@ export const POST = route(async (req) => {
   });
 });
 
-async function flag(db: Db, attempt: { id: string; session_id: string }, actor: Actor, type: string, severity: string, details: Record<string, unknown>) {
-  await db.from("attendance_flags").insert({ session_id: attempt.session_id, student_id: actor.id, attempt_id: attempt.id, flag_type: type, severity, details });
-}
 

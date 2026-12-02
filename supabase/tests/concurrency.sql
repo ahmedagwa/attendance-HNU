@@ -3,7 +3,7 @@ insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000dd'), ('0
 insert into profiles (id, university_id, full_name, role)
   select ('10000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid, 'ST' || g, 'Student ' || g, 'student' from generate_series(1, 100) g;
 insert into profiles values ('00000000-0000-0000-0000-0000000000dd','DUP','Racer','student', 'active', now(), now());
-insert into profiles values ('00000000-0000-0000-0000-0000000000b1','L1','Lecturer','lecturer', 'active', now(), now());
+insert into profiles values ('00000000-0000-0000-0000-0000000000b1','L01','Lecturer','lecturer', 'active', now(), now());
 insert into student_groups (id, group_code, name, academic_year) values ('00000000-0000-0000-0000-00000000f001','G1','Group 1','2026/27');
 insert into subjects (id, code, name, lecturer_id) values ('00000000-0000-0000-0000-00000000e001','CS101','Networks','00000000-0000-0000-0000-0000000000b1');
 insert into subject_staff(subject_id, user_id, assignment_role) values ('00000000-0000-0000-0000-00000000e001','00000000-0000-0000-0000-0000000000b1','professor');

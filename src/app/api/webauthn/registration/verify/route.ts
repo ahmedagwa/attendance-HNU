@@ -5,12 +5,13 @@ import { adminClient } from "@/lib/supabase/admin";
 import { ApiError, json, readBody, route } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
+import { label } from "@/lib/validation";
 import { toBytea } from "@/lib/bytea";
 import { rp } from "@/lib/webauthn";
 
-const schema = z.object({
+const schema = z.strictObject({
   response: z.looseObject({ id: z.string().max(1024), rawId: z.string().max(1024), type: z.literal("public-key"), response: z.looseObject({}) }),
-  nickname: z.string().trim().max(60).optional(),
+  nickname: label(0, 60).optional(),
 });
 
 export const POST = route(async (req) => {
@@ -19,33 +20,53 @@ export const POST = route(async (req) => {
   const { response, nickname } = await readBody(req, schema);
   const db = adminClient();
 
-  const { data: ch } = await db.from("webauthn_registration_challenges").select("challenge, expires_at").eq("user_id", actor.id).maybeSingle();
-  await db.from("webauthn_registration_challenges").delete().eq("user_id", actor.id); // single use
-  if (!ch || new Date(ch.expires_at).getTime() < Date.now()) throw new ApiError(400, "challenge_expired", "Registration timed out. Start again.");
+  // The database deletes and returns the challenge in one operation. Parallel
+  // verification requests cannot both read and reuse the same challenge.
+  const { data: consumed, error: consumeError } = await db.rpc("consume_webauthn_registration_challenge", {
+    p_user_id: actor.id,
+  });
+  if (consumeError) throw new ApiError(503, "challenge_unavailable", "The registration challenge could not be checked. Start again.");
+  const challenge = Array.isArray(consumed) ? consumed[0] : consumed;
+  if (!challenge || new Date(challenge.expires_at).getTime() < Date.now()) {
+    throw new ApiError(400, "challenge_expired", "Registration timed out. Start again.");
+  }
 
   const { rpID, origin } = rp();
   let info;
   try {
-    const v = await verifyRegistrationResponse({
-      response: response as unknown as RegistrationResponseJSON, expectedChallenge: ch.challenge,
-      expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+    const verified = await verifyRegistrationResponse({
+      response: response as unknown as RegistrationResponseJSON,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      requireUserVerification: true,
     });
-    if (!v.verified || !v.registrationInfo) throw new Error("not verified");
-    info = v.registrationInfo;
-  } catch (e) {
-    await audit(actor.id, "webauthn.registration_failed", "user", actor.id, { reason: e instanceof Error ? e.message.slice(0, 160) : "error" });
+    if (!verified.verified || !verified.registrationInfo) throw new Error("not verified");
+    info = verified.registrationInfo;
+  } catch (error) {
+    await audit(actor.id, "webauthn.registration_failed", "user", actor.id, {
+      reason: error instanceof Error ? error.message.slice(0, 160) : "error",
+    });
     throw new ApiError(400, "registration_failed", "We couldn't verify that passkey. Try again.");
   }
 
-  const { error } = await db.from("webauthn_credentials").insert({
-    user_id: actor.id, credential_id: info.credential.id, public_key: toBytea(info.credential.publicKey),
-    sign_count: info.credential.counter, transports: info.credential.transports ?? null,
-    device_type: info.credentialDeviceType, backup_eligible: info.credentialDeviceType === "multiDevice",
-    backed_up: info.credentialBackedUp, nickname: nickname || null,
+  const { error: insertError } = await db.from("webauthn_credentials").insert({
+    user_id: actor.id,
+    credential_id: info.credential.id,
+    public_key: toBytea(info.credential.publicKey),
+    sign_count: info.credential.counter,
+    transports: info.credential.transports ?? null,
+    device_type: info.credentialDeviceType,
+    backup_eligible: info.credentialDeviceType === "multiDevice",
+    backed_up: info.credentialBackedUp,
+    nickname: nickname || null,
   });
-  if (error?.code === "23505") throw new ApiError(409, "credential_exists", "That passkey is already registered.");
-  if (error) throw new Error("credential insert failed: " + error.message);
+  if (insertError?.code === "23505") throw new ApiError(409, "credential_exists", "That passkey is already registered.");
+  if (insertError) throw new ApiError(503, "passkey_save_failed", "The passkey was verified but could not be saved. Start registration again.");
 
-  await audit(actor.id, "webauthn.registered", "user", actor.id, { device_type: info.credentialDeviceType, backed_up: info.credentialBackedUp });
+  await audit(actor.id, "webauthn.registered", "user", actor.id, {
+    device_type: info.credentialDeviceType,
+    backed_up: info.credentialBackedUp,
+  });
   return json({ ok: true, deviceType: info.credentialDeviceType, backedUp: info.credentialBackedUp });
 });

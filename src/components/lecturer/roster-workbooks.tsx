@@ -13,7 +13,7 @@ export function RosterWorkbooks({ subjects, workbooks }: { subjects: Subject[]; 
       <div>
         <h2 className="text-lg font-bold">Your Excel attendance workbooks</h2>
         <p className="mt-1 max-w-3xl text-sm text-ink-soft">
-          Upload your university .xlsx roster once for each subject. Each professor and teaching assistant has a separate private copy. A new Session column is filled only for sessions you opened, when those sessions are closed.
+          Upload the complete university .xlsx roster once for each subject. It must include every enrolled student, a student ID (for example, University ID or كود الطالب), Group No. and Section No. Each professor and teaching assistant has a separate private workbook. Group 1 contains Sections 1–3; Group 2 contains Sections 4–6. Professors select a whole group and teaching assistants select one section. Meetings for the same numbered session update the same Session N column; Present and Late become 1, Absent becomes 0. Closing a physical meeting leaves the numbered session open for its next cohort. Opening a new numbered session closes the previous one and fills its remaining blank cells with 0.
         </p>
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -44,9 +44,10 @@ function RosterWorkbookCard({ subject, workbook }: { subject: Subject; workbook:
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message ?? "The workbook could not be uploaded.");
       const backfill = data.sessionsFound
-        ? ` ${data.sessionsUpdated} previous session column(s) filled${data.sessionsFailed ? `; ${data.sessionsFailed} need a retry` : ""}.`
+        ? ` ${data.sessionsUpdated} previous meeting/session updates completed${data.sessionsFailed || data.sessionsBusy || data.finalizationsPending ? `; ${data.sessionsFailed ?? 0} failed, ${data.sessionsBusy ?? 0} busy, and ${data.finalizationsPending ?? 0} numbered session(s) still need finalization/retry` : ""}.`
         : "";
-      setNotice({ kind: data.sessionsFailed ? "err" : "ok", text: `Workbook uploaded. Detected “${data.idHeader}” in sheet “${data.worksheet}” (${data.students} student IDs).${backfill}` });
+      const needsRetry = Boolean(data.sessionsFailed || data.sessionsBusy || data.finalizationsPending);
+      setNotice({ kind: needsRetry ? "err" : "ok", text: `Workbook uploaded. Detected “${data.idHeader}” in sheet “${data.worksheet}” (${data.students} student IDs).${backfill}` });
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
       router.refresh();
@@ -64,7 +65,7 @@ function RosterWorkbookCard({ subject, workbook }: { subject: Subject; workbook:
       {workbook && (
         <div className="rounded-lg bg-chalk p-3 text-sm">
           <p className="break-all font-semibold">{workbook.original_filename}</p>
-          <p className="mt-1 text-xs text-ink-soft">Updated {new Date(workbook.updated_at).toLocaleString()} · session columns are numbered only from sessions you opened</p>
+          <p className="mt-1 text-xs text-ink-soft">Updated {new Date(workbook.updated_at).toLocaleString()} · Session N columns are private to you and are shared by the group/section meetings you add to that numbered session</p>
           <a className="mt-2 inline-flex font-semibold text-teal underline" href={`/api/lecturer/rosters/${subject.id}`}>Download my updated Excel workbook</a>
         </div>
       )}
@@ -90,7 +91,7 @@ function RosterWorkbookCard({ subject, workbook }: { subject: Subject; workbook:
         <button className="btn btn-primary w-full" disabled={busy || !file}>{busy ? "Uploading and updating sessions…" : workbook ? "Replace workbook and rebuild session columns" : "Upload workbook"}</button>
       </form>
       {notice && <p role={notice.kind === "err" ? "alert" : "status"} className={`rounded-lg p-3 text-sm ${notice.kind === "ok" ? "bg-ok-bg text-ok" : "bg-bad-bg text-bad"}`}>{notice.text}</p>}
-      <p className="text-xs text-ink-soft">Only .xlsx files up to 10 MB are accepted. Replacing the base file rebuilds the session columns from sessions you previously opened.</p>
+      <p className="text-xs text-ink-soft">Only complete .xlsx rosters up to 4 MB are accepted; every student already enrolled in the subject must appear exactly once. The Group No. / Section No. columns are imported into subject enrollment. Sections 1–3 must be Group 1; Sections 4–6 must be Group 2. Replacing the base file rebuilds your numbered-session columns from meetings you opened.</p>
     </article>
   );
 }

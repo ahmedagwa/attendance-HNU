@@ -10,7 +10,7 @@ const Tile = ({ label, value, tone = "" }: { label: string; value: number | stri
   <div className="panel p-4"><p className={`font-display text-3xl font-bold tabular-nums ${tone}`}>{value}</p><p className="text-sm text-ink-soft">{label}</p></div>
 );
 
-export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionStarter, hasRosterWorkbook }: { sessionId: string; subjectId: string; subject: string; groups: string[]; isSessionStarter: boolean; hasRosterWorkbook: boolean }) {
+export function ControlRoom({ sessionId, subjectId, subject, groups, sectionNumber, isSessionStarter, hasRosterWorkbook }: { sessionId: string; subjectId: string; subject: string; groups: string[]; sectionNumber: number | null; isSessionStarter: boolean; hasRosterWorkbook: boolean }) {
   const { data, refresh, realtime } = useSessionLive(sessionId);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [editing, setEditing] = useState<RosterRow | null>(null);
@@ -27,11 +27,11 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionSt
       await refresh();
       const sync = result.rosterWorkbook;
       if (sync?.status === "failed" || sync?.status === "busy") {
-        setNotice({ kind: "err", text: `Session closed, but your Excel workbook was not updated: ${sync.message ?? "Try updating it again from this page."}` });
+        setNotice({ kind: "err", text: `Meeting closed, but your Excel workbook was not updated: ${sync.message ?? "Try updating it again from this page."}` });
       } else if (sync?.status === "updated") {
-        setNotice({ kind: "ok", text: `Session closed. Session ${sync.sessionNumber} was added to ${isSessionStarter ? "your" : "the session starter’s"} Excel workbook.` });
+        setNotice({ kind: "ok", text: `Meeting closed. Attendance was saved in ${isSessionStarter ? "your" : "the session starter’s"} Session ${sync.sessionNumber} column. The numbered session stays open for its next group/section meeting.` });
       } else {
-        setNotice({ kind: "ok", text: "Session closed." });
+        setNotice({ kind: "ok", text: "Meeting closed. The numbered workbook session stays open until you start a new one." });
       }
     } catch (e) { setNotice({ kind: "err", text: e instanceof ApiFailure ? e.message : "Could not close the session." }); }
   };
@@ -41,6 +41,38 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionSt
       const result = await api<{ rosterWorkbook: { sessionNumber?: number; matched?: number } }>(`/api/sessions/${sessionId}/roster-workbook/sync`, { method: "POST", body: {} });
       setNotice({ kind: "ok", text: `Excel workbook updated${result.rosterWorkbook.sessionNumber ? ` · Session ${result.rosterWorkbook.sessionNumber}` : ""}${result.rosterWorkbook.matched != null ? ` · ${result.rosterWorkbook.matched} IDs matched` : ""}.` });
     } catch (e) { setNotice({ kind: "err", text: e instanceof ApiFailure ? e.message : "Could not update the Excel workbook." }); }
+  };
+
+  const resolveFlag = async (flagId: string, decision: "approve" | "dismiss" | "reject") => {
+    try {
+      const result = await api<{ rosterWorkbookSync?: { status: string; message?: string } | null }>(`/api/flags/${flagId}/resolve`, { body: { decision } });
+      await refresh();
+      if (result.rosterWorkbookSync && ["failed", "busy"].includes(result.rosterWorkbookSync.status)) {
+        setNotice({ kind: "err", text: `The review decision was saved, but the Excel workbook could not be updated: ${result.rosterWorkbookSync.message ?? "Use Retry Excel update after the workbook is available."}` });
+      } else {
+        setNotice({ kind: "ok", text: "Flag resolved." });
+      }
+    } catch (e) {
+      setNotice({ kind: "err", text: e instanceof ApiFailure ? e.message : "Could not resolve this flag." });
+    }
+  };
+
+  const saveManualAttendance = async (status: "present" | "late", reason: string) => {
+    if (!editing) return;
+    try {
+      const result = await api<{ rosterWorkbookSync?: { status: string; message?: string } | null }>("/api/attendance/manual", {
+        body: { sessionId, studentId: editing.studentId, status, reason },
+      });
+      setEditing(null);
+      await refresh();
+      if (result.rosterWorkbookSync && ["failed", "busy"].includes(result.rosterWorkbookSync.status)) {
+        setNotice({ kind: "err", text: `Attendance was saved on the dashboard, but the Excel workbook could not be updated: ${result.rosterWorkbookSync.message ?? "Use Retry Excel update after the workbook is available."}` });
+      } else {
+        setNotice({ kind: "ok", text: `${editing.fullName} marked ${status}.` });
+      }
+    } catch (e) {
+      setNotice({ kind: "err", text: e instanceof ApiFailure ? e.message : "Could not save the manual attendance correction." });
+    }
   };
 
   if (!data) return <p className="panel p-6 text-ink-soft" role="status">Loading session…</p>;
@@ -54,7 +86,7 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionSt
         <div>
           <p className="text-sm text-ink-soft">{closed ? "Closed" : session.status === "paused" ? "Paused" : "In progress"} · {realtime === "live" ? "live updates on" : "refreshing every 10 s"}</p>
           <h1 className="text-2xl font-bold">{subject}</h1>
-          <p className="mt-1 text-sm text-ink-soft">Groups: {groups.join(", ") || "No groups"}</p>
+          <p className="mt-1 text-sm text-ink-soft">{groups.length === 1 ? `Group: ${groups[0]}` : `Groups: ${groups.join(", ") || "No groups"}`}{sectionNumber != null ? ` · Section ${sectionNumber}` : " · All sections in the selected group(s)"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {!closed && <Link href={`/lecturer/sessions/${sessionId}/projector`} className="btn btn-primary">Open projector</Link>}
@@ -76,7 +108,7 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionSt
       {flags.length > 0 && (
         <section aria-label="Review queue" className="space-y-2">
           <h2 className="text-lg font-bold">Needs your review ({flags.length})</h2>
-          <ul className="space-y-2">{flags.map((f) => <FlagItem key={f.id} flag={f} onResolve={(decision) => run(() => api(`/api/flags/${f.id}/resolve`, { body: { decision } }), "Flag resolved.")} />)}</ul>
+          <ul className="space-y-2">{flags.map((f) => <FlagItem key={f.id} flag={f} onResolve={(decision) => void resolveFlag(f.id, decision)} />)}</ul>
         </section>
       )}
 
@@ -105,22 +137,22 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, isSessionSt
         </div>
         <div className="panel overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-line text-ink-soft"><tr><th className="p-3">ID</th><th>Name</th><th>Group</th><th>Status</th><th></th></tr></thead>
+            <thead className="border-b border-line text-ink-soft"><tr><th className="p-3">ID</th><th>Name</th><th>Group</th><th>Section</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.studentId} className="border-b border-line last:border-0">
-                  <td className="p-3 tabular-nums">{r.universityId}</td><td className="font-semibold">{r.fullName}</td><td>{r.groupCode}</td>
+                  <td className="p-3 tabular-nums">{r.universityId}</td><td className="font-semibold">{r.fullName}</td><td>{r.groupCode}</td><td>{r.sectionNumber ?? "—"}</td>
                   <td><span className={statusPill[r.status]}>{r.status === "review" ? "in review" : r.status}</span>{r.source === "manual" && <span className="pill pill-mute ml-1" title={r.manualReason ?? ""}>manual</span>}</td>
                   <td className="p-3 text-right"><button className="font-semibold text-teal underline" onClick={() => setEditing(r)}>{r.status === "absent" || r.status === "rejected" ? "Mark present" : "Correct"}</button></td>
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={5} className="p-4 text-ink-soft">No students match this filter.</td></tr>}
+              {!rows.length && <tr><td colSpan={6} className="p-4 text-ink-soft">No students match this filter.</td></tr>}
             </tbody>
           </table>
         </div>
       </section>
 
-      {editing && <ManualDialog student={editing} onClose={() => setEditing(null)} onSave={(status, reason) => run(async () => { await api("/api/attendance/manual", { body: { sessionId, studentId: editing.studentId, status, reason } }); setEditing(null); }, `${editing.fullName} marked ${status}.`)} />}
+      {editing && <ManualDialog student={editing} onClose={() => setEditing(null)} onSave={saveManualAttendance} />}
     </div>
   );
 }

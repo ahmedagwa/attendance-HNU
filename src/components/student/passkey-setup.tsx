@@ -44,6 +44,7 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
   // page awaits a network request before calling navigator.credentials.create().
   const optionsRef = useRef<RegistrationOptions | null>(null);
   const busyRef = useRef(false);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const refreshOptionsRef = useRef<() => Promise<void>>(async () => {});
 
   const storeOptions = useCallback((value: RegistrationOptions | null) => {
@@ -53,28 +54,42 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
 
   const refreshRegistrationOptions = useCallback(async () => {
     if (busyRef.current || !supported) return;
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+
     setPreparingOptions(true);
     storeOptions(null);
-    try {
-      const options = await api<RegistrationOptions>("/api/webauthn/registration/options", {
-        method: "POST",
-        body: {},
-      });
-      if (!busyRef.current) storeOptions(options);
-    } catch (error) {
-      if (error instanceof ApiFailure) {
-        setMsg({ kind: "err", text: error.message });
-      } else {
-        setMsg({ kind: "err", text: "Couldn't prepare passkey registration. Check your connection and try again." });
+    const request = (async () => {
+      try {
+        const options = await api<RegistrationOptions>("/api/webauthn/registration/options", {
+          method: "POST",
+          body: {},
+        });
+        if (!busyRef.current) storeOptions(options);
+      } catch (error) {
+        if (error instanceof ApiFailure) {
+          if (error.code === "too_many_passkeys") {
+            setMsg({ kind: "ok", text: "Your maximum of three passkeys is already registered. Ask an administrator if you need to replace one." });
+          } else {
+            setMsg({ kind: "err", text: error.message });
+          }
+        } else {
+          setMsg({ kind: "err", text: "Couldn't prepare passkey registration. Check your connection and try again." });
+        }
+      } finally {
+        setPreparingOptions(false);
       }
+    })();
+    refreshInFlightRef.current = request;
+    try {
+      await request;
     } finally {
-      setPreparingOptions(false);
+      if (refreshInFlightRef.current === request) refreshInFlightRef.current = null;
     }
   }, [storeOptions, supported]);
 
   useEffect(() => {
     refreshOptionsRef.current = refreshRegistrationOptions;
-    void refreshRegistrationOptions();
+    const first = window.setTimeout(() => void refreshRegistrationOptions(), 0);
 
     // Registration options expire on the server after five minutes. Refresh before
     // expiry, and refresh again when the student returns to a backgrounded tab.
@@ -86,6 +101,7 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      window.clearTimeout(first);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -129,7 +145,6 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
   }
 
   async function completePasskeyRegistration(registration: ReturnType<typeof startRegistration>) {
-    let completed = false;
     try {
       const response = await registration;
       await api("/api/webauthn/registration/verify", {
@@ -142,16 +157,25 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
               : "This device",
         },
       });
-      await api("/api/devices/register", { body: { installationId: await getInstallationId() } });
-      setMsg({ kind: "ok", text: "Passkey created and this device is linked. You're ready to check in." });
-      completed = true;
       router.refresh();
+
+      try {
+        await api("/api/devices/register", { body: { installationId: await getInstallationId() } });
+        setMsg({ kind: "ok", text: "Passkey created and this device is linked. You're ready to check in." });
+      } catch (error) {
+        setMsg({
+          kind: "err",
+          text: `Your passkey was saved, but this browser could not be linked. Use “Verify this device link” below to retry. ${passkeyFailureMessage(error)}`,
+        });
+      }
     } catch (error) {
       setMsg({ kind: "err", text: passkeyFailureMessage(error) });
     } finally {
       busyRef.current = false;
       setBusy(null);
-      if (!completed) void refreshOptionsRef.current();
+      // A successful registration consumes its challenge too. Prepare the next
+      // one immediately so adding another passkey does not require waiting 3 minutes.
+      void refreshOptionsRef.current();
     }
   }
 
@@ -168,7 +192,8 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
       )}
       <section className="panel space-y-3 p-4">
         <h2 className="font-bold">{existing.length ? "Add another passkey" : "Create your passkey"}</h2>
-        <p className="text-sm text-ink-soft">You'll be asked to confirm with fingerprint, face or PIN. On iPhone, the passkey is normally saved in Passwords/iCloud Keychain.</p>
+        <p className="text-sm text-ink-soft">You&apos;ll be asked to confirm with fingerprint, face or PIN. On iPhone, the passkey is normally saved in Passwords/iCloud Keychain.</p>
+        <p className="text-xs text-ink-soft">iPhone tip: if you plan to use the Home Screen app, add it to your Home Screen first and create your passkey inside it. Safari and the installed app are treated as different devices.</p>
         <button className="btn btn-primary w-full" onClick={createPasskey} disabled={busy !== null || !supported || !registrationOptions}>
           {busy === "passkey" ? "Waiting for your phone…" : preparingOptions ? "Preparing passkey…" : registrationOptions ? "Create passkey" : "Passkey setup unavailable — retry by reloading"}
         </button>

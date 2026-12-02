@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { fetchWithDeadline } from "./fetch";
 
 /** Cookie-bound client acting as the signed-in user (publishable key; RLS applies). */
 export async function userClient() {
@@ -12,5 +13,6 @@ export async function userClient() {
         try { list.forEach(({ name, value, options }) => store.set(name, value, options)); } catch { /* called from a Server Component: proxy refreshes the session */ }
       },
     },
+    global: { fetch: fetchWithDeadline },
   });
 }

@@ -5,7 +5,7 @@ import { ApiError, json, readBody, route, type IdCtx } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 import { guid, isUuid } from "@/lib/ids";
 
-const schema = z.object({ challengeId: guid, code: z.string().trim().regex(/^\d{2}$/) });
+const schema = z.strictObject({ challengeId: guid, code: z.string().trim().regex(/^\d{2}$/) });
 
 export const POST = route<IdCtx>(async (req, { params }) => {
   const actor = await requireActor("student");

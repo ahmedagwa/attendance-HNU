@@ -1,4 +1,5 @@
 import { adminClient } from "@/lib/supabase/admin";
+import { logError } from "@/lib/log";
 import { ApiForm } from "@/components/admin/api-form";
 
 export const metadata = { title: "Academics" };
@@ -38,7 +39,7 @@ export default async function Academics() {
     ["groups", groupsError], ["halls", hallsError], ["subjects", subjectsError],
     ["lecturers", lecturersError], ["subject staff", staffError],
   ] as const) {
-    if (error) console.error(`[admin/academics] Failed to load ${label}:`, error.message, error.code);
+    if (error) logError("admin.academics.load_failed", error, { resource: label, code: error.code });
   }
 
   const lecturerById = new Map((lecturers ?? []).map((person) => [person.id, person]));
@@ -144,10 +145,11 @@ export default async function Academics() {
           {opt.subjects.length === 0 && !subjectsError && <p className="text-sm text-amber-700">No subjects are available to enrol yet.</p>}
         </Card>
 
-        <Card title="Timetable" note="Powers each student's Today screen. Timetable entries remain group-specific.">
+        <Card title="Timetable" note="Powers each student's Today screen. Leave Section No. empty for a whole-group timetable, or choose a section for a TA-specific timetable.">
           <ApiForm endpoint="/api/admin/schedules" submit="Add class" fields={[
             { name: "subject_id", label: "Subject", type: "select", options: opt.subjects },
             { name: "group_id", label: "Group", type: "select", options: opt.groups },
+            { name: "section_number", label: "Section No. (optional)", type: "number", optional: true, hint: "Sections 1–3 belong to Group 1; Sections 4–6 belong to Group 2." },
             { name: "hall_id", label: "Hall", type: "select", options: opt.halls },
             { name: "weekday", label: "Day", type: "select", options: DAYS, valueFormat: "number" },
             { name: "start_time", label: "Starts", type: "time" },

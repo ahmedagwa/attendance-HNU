@@ -1,4 +1,5 @@
 "use client";
+import { safeNextPath } from "@/lib/validation";
 import { useState } from "react";
 import { browserClient } from "@/lib/supabase/browser";
 import { api, ApiFailure } from "@/lib/client/api";
@@ -40,8 +41,7 @@ export function LoginForm({ next, notice }: { next?: string; notice?: string }) 
       return;
     }
 
-    const validNext = next && /^\/(admin|lecturer|student)(\/|$)/.test(next);
-    const destination = validNext ? next! : "/";
+    const destination = safeNextPath(next) ?? "/";
     window.location.assign(destination);
   }
 

@@ -1,5 +1,6 @@
 import { adminClient } from "@/lib/supabase/admin";
 import { serverEnv } from "@/lib/env";
+import { logError } from "@/lib/log";
 import { formatDateTime } from "@/lib/time";
 import { FLAG_LABELS } from "@/lib/client/types";
 import { FlagButtons } from "@/components/admin/row-actions";
@@ -62,8 +63,8 @@ export default async function Review() {
       .limit(100),
   ]);
 
-  if (flagsResult.error) console.error("[admin review] failed to load attendance flags:", flagsResult.error);
-  if (logsResult.error) console.error("[admin review] failed to load audit logs:", logsResult.error);
+  if (flagsResult.error) logError("admin.review.flags_load_failed", flagsResult.error);
+  if (logsResult.error) logError("admin.review.audit_load_failed", logsResult.error);
 
   const flags = (flagsResult.data ?? []) as FlagRow[];
   const logs = (logsResult.data ?? []) as AuditRow[];
@@ -83,8 +84,8 @@ export default async function Review() {
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  if (profilesResult.error) console.error("[admin review] failed to load related profiles:", profilesResult.error);
-  if (sessionsResult.error) console.error("[admin review] failed to load related sessions:", sessionsResult.error);
+  if (profilesResult.error) logError("admin.review.profiles_load_failed", profilesResult.error);
+  if (sessionsResult.error) logError("admin.review.sessions_load_failed", sessionsResult.error);
 
   const profiles = new Map<string, ProfileRow>(
     ((profilesResult.data ?? []) as ProfileRow[]).map((profile) => [profile.id, profile]),
@@ -97,7 +98,7 @@ export default async function Review() {
     ? await db.from("subjects").select("id, code").in("id", subjectIds)
     : { data: [], error: null };
 
-  if (subjectsResult.error) console.error("[admin review] failed to load related subjects:", subjectsResult.error);
+  if (subjectsResult.error) logError("admin.review.subjects_load_failed", subjectsResult.error);
   const subjects = new Map<string, SubjectRow>(
     ((subjectsResult.data ?? []) as SubjectRow[]).map((subject) => [subject.id, subject]),
   );

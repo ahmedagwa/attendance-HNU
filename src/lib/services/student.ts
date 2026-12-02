@@ -5,7 +5,7 @@ import { localParts } from "../time";
 import type { Actor } from "../auth";
 
 export type ScheduleItem = { id: string; subjectCode: string; subjectName: string; groupName: string; hallName: string; start: string; end: string };
-export type OpenSession = { id: string; subjectCode: string; subjectName: string; hallName: string; groupCode: string; startedAt: string; checkedIn: null | "present" | "late" | "review" | "rejected" };
+export type OpenSession = { id: string; subjectCode: string; subjectName: string; hallName: string; groupCode: string; sectionNumber: number | null; startedAt: string; checkedIn: null | "present" | "late" | "review" | "rejected" };
 export type StaffAttendance = {
   staffId: string;
   fullName: string;
@@ -34,17 +34,20 @@ export async function getStudentDashboard(actor: Actor) {
   const { weekday } = localParts(new Date(), tz);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 
-  const { data: enrolled } = await db.from("enrollments").select("subject_id, group_id").eq("student_id", actor.id);
+  const { data: enrolled, error: enrollmentError } = await db.from("enrollments")
+    .select("subject_id, group_id, section_number").eq("student_id", actor.id);
+  if (enrollmentError) throw new Error(`Could not load student cohort: ${enrollmentError.message}`);
   const subjectIds = [...new Set((enrolled ?? []).map((row) => row.subject_id))];
   const groupOf = new Map((enrolled ?? []).map((row) => [row.subject_id, row.group_id]));
+  const sectionOf = new Map((enrolled ?? []).map((row) => [row.subject_id, row.section_number]));
 
   const [{ data: summary }, schedules, sessions, { count: passkeys }, { count: devices }] = await Promise.all([
     db.rpc("attendance_summary", { p_student_id: actor.id }),
     subjectIds.length
-      ? db.from("class_schedules").select("id, subject_id, group_id, start_time, end_time, valid_from, valid_to, subject:subjects(code, name), group:student_groups(name), hall:halls(name)").in("subject_id", subjectIds).eq("weekday", weekday)
+      ? db.from("class_schedules").select("id, subject_id, group_id, section_number, start_time, end_time, valid_from, valid_to, subject:subjects(code, name), group:student_groups(name), hall:halls(name)").in("subject_id", subjectIds).eq("weekday", weekday)
       : Promise.resolve({ data: [] as never[] }),
     subjectIds.length
-      ? db.from("sessions").select("id, subject_id, group_id, started_at, subject:subjects(code, name), hall:halls(name)").in("subject_id", subjectIds).eq("status", "active")
+      ? db.from("sessions").select("id, subject_id, group_id, section_number, started_at, subject:subjects(code, name), hall:halls(name)").in("subject_id", subjectIds).eq("status", "active")
       : Promise.resolve({ data: [] as never[] }),
     db.from("webauthn_credentials").select("id", { head: true, count: "exact" }).eq("user_id", actor.id).is("revoked_at", null),
     db.from("device_installations").select("id", { head: true, count: "exact" }).eq("user_id", actor.id).is("revoked_at", null),
@@ -52,6 +55,7 @@ export async function getStudentDashboard(actor: Actor) {
 
   const timetable: ScheduleItem[] = ((schedules.data ?? []) as Array<Record<string, unknown>>)
     .filter((row) => groupOf.get(row.subject_id as string) === row.group_id)
+    .filter((row) => row.section_number == null || Number(row.section_number) === Number(sectionOf.get(row.subject_id as string)))
     .filter((row) => (!row.valid_from || (row.valid_from as string) <= today) && (!row.valid_to || (row.valid_to as string) >= today))
     .map((row) => ({
       id: row.id as string, subjectCode: (row.subject as { code: string }).code, subjectName: (row.subject as { name: string }).name,
@@ -70,14 +74,16 @@ export async function getStudentDashboard(actor: Actor) {
   const eligibleSessionIds = new Set<string>();
   for (const row of (sessionGroupRows ?? []) as unknown as Array<{ session_id: string; group_id: string; group: { group_code: string } }>) {
     const session = activeSessions.find((item) => item.id === row.session_id);
-    if (session && groupOf.get(session.subject_id as string) === row.group_id) {
+    if (session && groupOf.get(session.subject_id as string) === row.group_id
+      && (session.section_number == null || Number(session.section_number) === Number(sectionOf.get(session.subject_id as string)))) {
       eligibleSessionIds.add(row.session_id);
       groupBySession.set(row.session_id, row.group.group_code);
     }
   }
   // Backwards compatibility for a legacy one-group session if its session_groups row is absent.
   for (const session of activeSessions) {
-    if (!eligibleSessionIds.has(session.id as string) && session.group_id && groupOf.get(session.subject_id as string) === session.group_id) {
+    if (!eligibleSessionIds.has(session.id as string) && session.group_id && groupOf.get(session.subject_id as string) === session.group_id
+      && (session.section_number == null || Number(session.section_number) === Number(sectionOf.get(session.subject_id as string)))) {
       eligibleSessionIds.add(session.id as string);
     }
   }
@@ -92,6 +98,7 @@ export async function getStudentDashboard(actor: Actor) {
     subjectName: (row.subject as { name: string }).name,
     hallName: (row.hall as { name: string }).name,
     groupCode: groupBySession.get(row.id as string) ?? "",
+    sectionNumber: (row.section_number as number | null) ?? null,
     startedAt: row.started_at as string,
     checkedIn: (recordOf.get(row.id as string) ?? null) as OpenSession["checkedIn"],
   }));
@@ -106,7 +113,7 @@ export async function getStudentDashboard(actor: Actor) {
   // they personally started that covered this student's enrolled group. Other tutors'
   // sessions never affect this percentage.
   const closedQuery = subjectIds.length
-    ? db.from("sessions").select("id, subject_id, group_id, started_by").in("subject_id", subjectIds).eq("status", "closed")
+    ? db.from("sessions").select("id, subject_id, group_id, section_number, started_by").in("subject_id", subjectIds).eq("status", "closed")
     : Promise.resolve({ data: [] as never[], error: null });
   const staffQuery = subjectIds.length
     ? db.from("subject_staff").select("subject_id, user_id, assignment_role").in("subject_id", subjectIds)
@@ -114,7 +121,7 @@ export async function getStudentDashboard(actor: Actor) {
   const [{ data: closedSessions, error: closedSessionsError }, { data: assignments, error: assignmentsError }] = await Promise.all([closedQuery, staffQuery]);
   if (closedSessionsError) throw new Error(`Could not load closed sessions for staff attendance: ${closedSessionsError.message}`);
   if (assignmentsError) throw new Error(`Could not load subject teaching staff: ${assignmentsError.message}`);
-  const closedRows = (closedSessions ?? []) as Array<{ id: string; subject_id: string; group_id: string | null; started_by: string | null }>;
+  const closedRows = (closedSessions ?? []) as Array<{ id: string; subject_id: string; group_id: string | null; section_number: number | null; started_by: string | null }>;
   const closedIds = closedRows.map((row) => row.id);
   const { data: closedGroupRows, error: closedGroupError } = closedIds.length
     ? await db.from("session_groups").select("session_id, group_id").in("session_id", closedIds)
@@ -137,6 +144,7 @@ export async function getStudentDashboard(actor: Actor) {
   for (const session of closedRows) {
     const studentGroup = groupOf.get(session.subject_id);
     if (!session.started_by || !studentGroup || !groupIdsBySession.get(session.id)?.has(studentGroup)) continue;
+    if (session.section_number != null && Number(session.section_number) !== Number(sectionOf.get(session.subject_id))) continue;
     const key = `${session.subject_id}:${session.started_by}`;
     const stats = staffStats.get(key) ?? { held: 0, attended: 0 };
     stats.held += 1;

@@ -9,12 +9,12 @@ insert into auth.users (id, email) values
  ('00000000-0000-0000-0000-0000000000c2','s2@u.edu'),
  ('00000000-0000-0000-0000-0000000000c3','s3@u.edu');
 insert into profiles (id, university_id, full_name, role) values
- ('00000000-0000-0000-0000-0000000000a1','A1','Admin','admin'),
- ('00000000-0000-0000-0000-0000000000b1','L1','Lecturer One','lecturer'),
- ('00000000-0000-0000-0000-0000000000b2','L2','Lecturer Two','lecturer'),
- ('00000000-0000-0000-0000-0000000000c1','S1','Student One','student'),
- ('00000000-0000-0000-0000-0000000000c2','S2','Student Two','student'),
- ('00000000-0000-0000-0000-0000000000c3','S3','Student Three','student');
+ ('00000000-0000-0000-0000-0000000000a1','A01','Admin','admin'),
+ ('00000000-0000-0000-0000-0000000000b1','L01','Lecturer One','lecturer'),
+ ('00000000-0000-0000-0000-0000000000b2','L02','Lecturer Two','lecturer'),
+ ('00000000-0000-0000-0000-0000000000c1','S01','Student One','student'),
+ ('00000000-0000-0000-0000-0000000000c2','S02','Student Two','student'),
+ ('00000000-0000-0000-0000-0000000000c3','S03','Student Three','student');
 insert into student_groups (id, group_code, name, academic_year) values
  ('00000000-0000-0000-0000-00000000f001','G1','Group 1','2026/27'),
  ('00000000-0000-0000-0000-00000000f002','G2','Group 2','2026/27');
@@ -214,12 +214,13 @@ select pg_temp.assert(
   ) = 'role_conflict',
   'one lecturer cannot hold two roles on the same subject'
 );
+begin;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', true);
 select pg_temp.assert(
   public.teaches_subject('00000000-0000-0000-0000-00000000e001'),
   'teaching assistants receive subject-level teaching permissions'
 );
-select set_config('request.jwt.claim.sub', '', true);
+rollback;
 
 begin;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b2');

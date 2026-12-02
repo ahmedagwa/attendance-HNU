@@ -1,0 +1,110 @@
+HNU ATTENDANCE — DEPLOYMENT WALKTHROUGH
+
+This is a full merged source release for your EXISTING deployment. Keep the
+existing Supabase project, Vercel project, production domain, GitHub repository,
+and environment variables. Do not create a fresh production project.
+
+A. BACK UP FIRST
+1. Back up/export the existing Supabase database and confirm you can restore it.
+2. Keep a copy of the currently deployed repository and current Vercel environment
+   variables. Keep all production secrets unchanged.
+
+B. UPDATE YOUR EXISTING GITHUB REPOSITORY
+1. Extract this ZIP. The project root is the `attendance-HNU-main` folder.
+2. In your existing local Git repository, keep the `.git` directory. Copy/merge the
+   contents of this `attendance-HNU-main` folder into the existing repository.
+3. Review `git status` and inspect the changed files. Do not commit `.env.local` or
+   any secret files.
+4. Commit and push to the same branch that Vercel currently deploys. Vercel should
+   create a deployment in the existing Vercel project.
+
+C. CHECK THE LOCAL APPLICATION BEFORE PUSHING
+Install Node.js 22, then from the project root run:
+
+  npm ci
+  npm run typecheck
+  npm run lint
+  npm test
+  npm run build
+
+Additional tests (when Docker/PostgreSQL and the required local browser are set up):
+
+  npm run test:db
+  npm run test:integration
+  npm run test:browser
+
+The DB/integration/browser suites must use a disposable local/test stack, never the
+production database. Do not claim these tests passed unless they actually complete.
+
+D. APPLY DATABASE MIGRATIONS TO THE EXISTING SUPABASE PROJECT
+From the project root:
+
+  npx supabase login
+  npx supabase link --project-ref YOUR_EXISTING_PROJECT_REF
+  npx supabase migration list
+
+Check that the remote history contains your previously deployed migrations through
+20261123000002. Then review the three newer migrations in timestamp order:
+
+  20261128000001_security_hardening.sql
+  20261130000001_transactional_security_fixes.sql
+  20261201000001_staff_section_teaching_sessions.sql
+
+If they are not yet applied, preview and apply pending migrations:
+
+  npx supabase db push --dry-run
+  npx supabase db push
+
+If your CLI version does not support --dry-run, omit that preview command and
+carefully review `supabase migration list` first. If a migration was previously
+run manually but is absent from migration history, STOP and reconcile migration
+history with the actual schema before using `db push`. Never blindly rerun SQL.
+
+Do NOT run `supabase db reset` against production. It can destroy existing data.
+
+E. VERIFY VERCEL ENVIRONMENT VARIABLES
+Keep the values already configured on your production Vercel project, especially:
+- NEXT_PUBLIC_SUPABASE_URL
+- NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+- SUPABASE_SECRET_KEY
+- NEXT_PUBLIC_APP_URL
+- WEBAUTHN_RP_ID
+- WEBAUTHN_ORIGIN
+- WEBAUTHN_RP_NAME
+- QR_MASTER_KEY
+- CRON_SECRET
+
+Do not generate a new QR_MASTER_KEY. Do not change WEBAUTHN_RP_ID or
+WEBAUTHN_ORIGIN: passkeys are bound to the registered domain.
+
+INSTALLATION_HASH_KEY is optional for backwards compatibility. If it was already
+configured, keep the exact existing value. If it was not configured in the deployed
+version, leave it unset; the updated app falls back to QR_MASTER_KEY so existing
+installation hashes continue to match. Do not introduce a new random value now.
+
+ATTENDANCE_TIMEZONE (Africa/Cairo) and GPS_RETENTION_DAYS are optional settings.
+CSP_MODE should normally be unset or `enforce`; use report-only only for temporary
+CSP debugging.
+
+F. DEPLOY AND VERIFY
+1. Push the reviewed commit to the existing production branch.
+2. Watch the Vercel build. Do not promote a failed build.
+3. Open https://YOUR_DOMAIN/api/health.
+4. Sign in as admin, professor, TA and a test student.
+5. Upload a complete corrected roster and test a TA section meeting and professor
+group meeting. Confirm that both staff members have separate Session 1 workbooks.
+6. Verify physical meeting closure leaves the numbered session open; starting the
+next numbered session closes only that staff member/subject's previous one.
+7. Verify workbook/CSV values (Present/Late=1; Absent/Rejected=0), dashboard detail,
+manual corrections, review resolution, and pending workbook-finalization retry.
+8. Test QR + passkey + GPS on real Android and iPhone devices before reopening to
+all students.
+
+MIGRATION NOTE
+The security hardening migration uses NOT VALID CHECK constraints so it does not
+fail on legacy rows during migration. Those constraints still apply to new/updated
+rows. After inspecting and cleaning existing invalid rows, validate constraints
+using the SQL statements described in the security migration comments/documentation.
+
+This release is prepared as source files. It has not been deployed to Supabase or
+Vercel, and a full npm build/real-database test must still pass in your environment.

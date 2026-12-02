@@ -1,5 +1,5 @@
 export type RosterStatus = "present" | "late" | "review" | "rejected" | "absent";
-export type RosterRow = { studentId: string; universityId: string; fullName: string; groupCode: string; status: RosterStatus; source: "qr" | "manual" | null; checkedInAt: string | null; manualReason: string | null };
+export type RosterRow = { studentId: string; universityId: string; fullName: string; groupCode: string; sectionNumber: number | null; status: RosterStatus; source: "qr" | "manual" | null; checkedInAt: string | null; manualReason: string | null };
 export type Flag = { id: string; student_id: string; flag_type: string; severity: "low" | "medium" | "high"; details: Record<string, unknown>; created_at: string; student: { full_name: string; university_id: string } };
 export type SpotCheck = { id: string; code: string; expiresAt: string; active: boolean; responded: number; correct: number; nonResponders: { studentId: string; fullName: string; universityId: string }[] };
 export type LiveData = {

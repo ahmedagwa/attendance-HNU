@@ -5,6 +5,9 @@ import "./globals.css";
 import { SwRegister } from "@/components/sw-register";
 import { OfflineBanner } from "@/components/offline-banner";
 
+// Per-request rendering: required so Next.js can stamp the CSP nonce on its inline scripts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: { default: "Attendance", template: "%s · Attendance" },
   description: "University attendance for students, lecturers and administrators.",

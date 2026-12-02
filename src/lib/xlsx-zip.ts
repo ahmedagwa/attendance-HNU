@@ -18,6 +18,7 @@ export type XlsxInspection = {
   maxColumn: number;
   maxRow: number;
   studentIds: string[];
+  rosterAssignments: Array<{ universityId: string; groupNumber: number; sectionNumber: number; sourceRow: number }>;
 };
 
 const CRC_TABLE = (() => {
@@ -36,7 +37,16 @@ function crc32(data: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function readZip(input: Buffer): Map<string, ZipEntry> {
+export function readZip(input: Buffer): Map<string, ZipEntry> {
+  try { return readZipUnchecked(input); }
+  catch (error) {
+    if (error instanceof XlsxInputError) throw error;
+    // Out-of-range offsets and truncated structures surface as RangeError/TypeError from Buffer reads.
+    throw new XlsxInputError("The Excel file is damaged or is not a valid .xlsx workbook.");
+  }
+}
+
+function readZipUnchecked(input: Buffer): Map<string, ZipEntry> {
   if (input.length < 22) throw new XlsxInputError("The file is not a valid Excel workbook.");
   let eocd = -1;
   const floor = Math.max(0, input.length - 22 - 0xffff);
@@ -80,7 +90,7 @@ function readZip(input: Buffer): Map<string, ZipEntry> {
     let data: Buffer;
     try {
       if (method === 0) data = Buffer.from(compressed);
-      else if (method === 8) data = inflateRawSync(compressed, { maxOutputLength: MAX_UNCOMPRESSED_BYTES });
+      else if (method === 8) data = inflateRawSync(compressed, { maxOutputLength: Math.max(uncompressedSize, 1) });
       else throw new XlsxInputError(`This workbook uses unsupported ZIP compression method ${method}.`);
     } catch (error) {
       if (error instanceof XlsxInputError) throw error;
@@ -276,7 +286,10 @@ function zeroNumberFormats(entries: Map<string, ZipEntry>) {
 }
 
 function findIdHeader(rows: RowData[], forcedHeader?: string) {
-  const aliases = new Set(["id", "studentid", "universityid", "studentuniversityid", "universitystudentid", "studentnumber", "studentno", "رقمالطالب", "الرقمالجامعي"]);
+  const aliases = new Set([
+    "id", "studentid", "universityid", "studentuniversityid", "universitystudentid",
+    "studentnumber", "studentno", "رقمالطالب", "الرقمالجامعي", "كودالطالب",
+  ]);
   const forced = forcedHeader ? normalizedHeader(forcedHeader) : "";
   for (const row of rows.slice(0, 50)) {
     const candidates = row.cells.filter((cell) => {
@@ -285,14 +298,38 @@ function findIdHeader(rows: RowData[], forcedHeader?: string) {
     });
     if (candidates.length === 1) return { row, cell: candidates[0] };
     if (candidates.length > 1) {
-      const exact = candidates.filter((cell) => ["universityid", "studentid", "id", "رقمالجامعي"].includes(normalizedHeader(cell.value)));
+      const exact = candidates.filter((cell) => ["universityid", "studentid", "id", "رقمالجامعي", "كودالطالب"].includes(normalizedHeader(cell.value)));
       if (exact.length === 1) return { row, cell: exact[0] };
       throw new XlsxInputError(`More than one possible ID column was found in row ${row.number}. Enter the exact ID column header in the upload form.`);
     }
   }
   throw new XlsxInputError(forcedHeader
     ? `The column header “${forcedHeader}” was not found in the first 50 rows. Check its spelling or leave the field empty for automatic detection.`
-    : "I couldn't identify the student ID column. Name it ID, Student ID, or University ID, or enter its exact header in the upload form.");
+    : "I couldn't identify the student ID column. Accepted headers include Student ID, University ID, or كود الطالب.");
+}
+
+function findCohortColumn(row: RowData, kind: "group" | "section") {
+  const aliases = kind === "group"
+    ? new Set(["group", "groupno", "groupnumber", "groupid", "رقمالمجموعة", "المجموعة"])
+    : new Set(["section", "sectionno", "sectionnumber", "sectionid", "رقمالشعبة", "الشعبة", "سكشن", "رقمالسكشن"]);
+  const matches = row.cells.filter((cell) => aliases.has(normalizedHeader(cell.value)));
+  if (matches.length !== 1) {
+    const label = kind === "group" ? "Group No." : "Section No.";
+    if (matches.length > 1) throw new XlsxInputError(`More than one ${label} column was found in the student header row.`);
+    throw new XlsxInputError(`The roster must contain a “${label}” column on the same header row as the student ID.`);
+  }
+  return matches[0];
+}
+
+function parseRosterNumber(value: unknown, label: string, studentId: string) {
+  const normalized = String(value ?? "")
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .trim();
+  if (!/^\d+$/.test(normalized)) throw new XlsxInputError(`${label} is missing or invalid for student ${studentId}.`);
+  const number = Number(normalized);
+  if (!Number.isSafeInteger(number)) throw new XlsxInputError(`${label} is invalid for student ${studentId}.`);
+  return number;
 }
 
 export function inspectXlsxWorkbook(input: Buffer, forcedIdHeader?: string): XlsxInspection {
@@ -318,21 +355,36 @@ export function inspectXlsxWorkbook(input: Buffer, forcedIdHeader?: string): Xls
     if (lastError instanceof Error) throw lastError;
     throw new XlsxInputError("No worksheet with a recognizable student ID column was found.");
   }
-  const ids = selected.rows.filter((row) => row.number > selected!.header.row.number)
-    .map((row) => normalizeUniversityId(row.cells.find((cell) => cell.column === selected!.header.cell.column)?.value))
-    .filter(Boolean);
-  if (!ids.length) throw new XlsxInputError("The detected ID column has no student IDs below its header row.");
+
+  const groupCell = findCohortColumn(selected.header.row, "group");
+  const sectionCell = findCohortColumn(selected.header.row, "section");
+  const dataRows = selected.rows.filter((row) => row.number > selected!.header.row.number);
+  const rosterAssignments: XlsxInspection["rosterAssignments"] = [];
   const seen = new Set<string>();
-  for (const id of ids) {
-    if (seen.has(id)) throw new XlsxInputError(`The ID column contains duplicate student ID “${id}”. Each student must appear only once.`);
-    seen.add(id);
+  for (const row of dataRows) {
+    const universityId = normalizeUniversityId(row.cells.find((cell) => cell.column === selected!.header.cell.column)?.value);
+    if (!universityId) continue;
+    if (seen.has(universityId)) throw new XlsxInputError(`The ID column contains duplicate student ID “${universityId}”. Each student must appear only once.`);
+    seen.add(universityId);
+    const groupNumber = parseRosterNumber(row.cells.find((cell) => cell.column === groupCell.column)?.value, "Group No.", universityId);
+    const sectionNumber = parseRosterNumber(row.cells.find((cell) => cell.column === sectionCell.column)?.value, "Section No.", universityId);
+    if (![1, 2].includes(groupNumber) || sectionNumber < 1 || sectionNumber > 6) {
+      throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} must have Group No. 1 or 2 and Section No. 1 through 6.`);
+    }
+    const expectedGroup = sectionNumber <= 3 ? 1 : 2;
+    if (groupNumber !== expectedGroup) {
+      throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} is assigned to Group ${groupNumber}, but Section ${sectionNumber} belongs to Group ${expectedGroup}. Correct the Group No. or Section No. in the roster.`);
+    }
+    rosterAssignments.push({ universityId, groupNumber, sectionNumber, sourceRow: row.number });
   }
+  if (!rosterAssignments.length) throw new XlsxInputError("The detected student ID column has no student IDs below its header row.");
   const maxColumn = Math.max(0, ...selected.rows.flatMap((row) => row.cells.map((cell) => cell.column)));
   const maxRow = Math.max(0, ...selected.rows.map((row) => row.number));
   return {
     sheetName: selected.sheet.name, worksheetPath: selected.sheet.path,
     headerRow: selected.header.row.number, idColumn: selected.header.cell.column,
-    idHeader: selected.header.cell.value, maxColumn, maxRow, studentIds: ids,
+    idHeader: selected.header.cell.value, maxColumn, maxRow,
+    studentIds: rosterAssignments.map((item) => item.universityId), rosterAssignments,
   };
 }
 
@@ -346,69 +398,114 @@ export function findExistingSessionColumn(input: Buffer, inspection: Pick<XlsxIn
   return header?.cells.find((cell) => normalizedHeader(cell.value) === wanted)?.column ?? null;
 }
 
-export type AttendanceColumnResult = { buffer: Buffer; matched: number; unknown: number; missingFromWorkbook: number; columnNumber: number };
-export function writeAttendanceColumn(
-  input: Buffer,
-  inspection: Pick<XlsxInspection, "worksheetPath" | "headerRow" | "idColumn">,
-  options: { sessionNumber: number; columnNumber: number; attendanceById: Map<string, string>; subjectIds: Set<string> },
-): AttendanceColumnResult {
-  const entries = readZip(input);
-  const entry = entries.get(inspection.worksheetPath);
-  if (!entry) throw new XlsxInputError("The selected worksheet no longer exists in the uploaded workbook.");
-  const xml = entry.data.toString("utf8");
-  const shared = parseSharedStrings(entries.get("xl/sharedStrings.xml")?.data.toString("utf8"));
-  const zeros = zeroNumberFormats(entries);
-  const rows = parseWorksheet(xml, shared, zeros);
-  if (!rows.some((row) => row.number === inspection.headerRow)) throw new XlsxInputError("The student ID header row could not be found. Upload the roster again.");
+export type AttendanceColumnResult = { buffer: Buffer; matched: number; missingFromWorkbook: number; columnNumber: number };
 
-  const actualCol = findExistingSessionColumn(input, inspection, options.sessionNumber) ?? options.columnNumber;
-  const ref = (row: number) => `${columnName(actualCol)}${row}`;
-  let matched = 0; let unknown = 0; let missing = 0;
-  const workbookIds = new Set<string>();
-  let updatedXml = xml;
-  for (const row of rows) {
-    let newValue: string | null = null;
-    if (row.number === inspection.headerRow) newValue = `Session ${options.sessionNumber}`;
-    else if (row.number > inspection.headerRow) {
-      const idCell = row.cells.find((cell) => cell.column === inspection.idColumn);
-      const id = normalizeUniversityId(idCell?.value);
-      if (id) {
-        workbookIds.add(id);
-        const status = options.attendanceById.get(id);
-        if (status) { newValue = status; matched++; }
-        else if (options.subjectIds.has(id)) newValue = "Not in session";
-        else { newValue = "ID not found"; unknown++; }
-      }
-    }
-    if (newValue == null) continue;
-    const existing = row.cells.filter((cell) => cell.column < actualCol).sort((a, b) => b.column - a.column)[0];
-    const sameColumn = row.cells.find((cell) => cell.column === actualCol);
-    const style = sameColumn ? attr(sameColumn.xml, "s") : existing ? attr(existing.xml, "s") : null;
-    const styleAttr = style == null ? "" : ` s="${encodeXml(style)}"`;
-    const cell = `<c r="${ref(row.number)}"${styleAttr} t="inlineStr"><is><t>${encodeXml(newValue)}</t></is></c>`;
-    const nextCell = row.cells.filter((candidate) => candidate.column > actualCol).sort((a, b) => a.column - b.column)[0];
-    const replacement = sameColumn
-      ? row.xml.replace(sameColumn.xml, cell)
-      : nextCell
-        ? row.xml.replace(nextCell.xml, `${cell}${nextCell.xml}`)
-        : row.xml.replace(/<\/row>\s*$/, `${cell}</row>`);
-    if (replacement === row.xml && !sameColumn) throw new XlsxInputError(`Could not add the new attendance cell to worksheet row ${row.number}.`);
-    updatedXml = updatedXml.replace(row.xml, replacement);
-  }
-  for (const id of options.attendanceById.keys()) if (!workbookIds.has(id)) missing++;
+function setWorksheetCell(row: RowData, column: number, value: string, numeric: boolean) {
+  const ref = `${columnName(column)}${row.number}`;
+  const sameColumn = row.cells.find((cell) => cell.column === column);
+  const style = sameColumn ? attr(sameColumn.xml, "s") : row.cells.filter((cell) => cell.column < column).sort((a, b) => b.column - a.column)[0]
+    ? attr(row.cells.filter((cell) => cell.column < column).sort((a, b) => b.column - a.column)[0].xml, "s") : null;
+  const styleAttr = style == null ? "" : ` s="${encodeXml(style)}"`;
+  const cell = numeric
+    ? `<c r="${ref}"${styleAttr}><v>${encodeXml(value)}</v></c>`
+    : `<c r="${ref}"${styleAttr} t="inlineStr"><is><t>${encodeXml(value)}</t></is></c>`;
+  const nextCell = row.cells.filter((candidate) => candidate.column > column).sort((a, b) => a.column - b.column)[0];
+  const withCell = sameColumn
+    ? row.xml.replace(sameColumn.xml, () => cell)
+    : nextCell
+      ? row.xml.replace(nextCell.xml, () => `${cell}${nextCell.xml}`)
+      : row.xml.replace(/<\/row>\s*$/, () => `${cell}</row>`);
+  if (withCell === row.xml && !sameColumn) throw new XlsxInputError(`Could not add the new attendance cell to worksheet row ${row.number}.`);
+  return withCell.replace(/^(<row\b[^>]*?)\sspans="[^"]*"/, (_m, head: string) => head);
+}
 
+function updateWorksheetDimension(xml: string, rows: RowData[], inspection: Pick<XlsxInspection, "headerRow">, column: number) {
   const lastRow = Math.max(inspection.headerRow, ...rows.map((row) => row.number));
   const firstCell = xml.match(/<dimension\b[^>]*\bref="([A-Z]+\d+)/)?.[1] ?? "A1";
   const maxExistingColumn = Math.max(0, ...rows.flatMap((row) => row.cells.map((cell) => cell.column)));
-  const lastCell = `${columnName(Math.max(actualCol, maxExistingColumn))}${lastRow}`;
-  if (/<dimension\b[^>]*\/>/.test(updatedXml)) {
-    updatedXml = updatedXml.replace(/<dimension\b([^>]*?)\/>/, (_m, attrs: string) => {
+  const lastCell = `${columnName(Math.max(column, maxExistingColumn))}${lastRow}`;
+  if (/<dimension\b[^>]*\/>/.test(xml)) {
+    return xml.replace(/<dimension\b([^>]*?)\/>/, (_m, attrs: string) => {
       const oldRef = attr(attrs, "ref") ?? firstCell;
       return `<dimension${attrs.replace(/\s*ref="[^"]*"/, "")} ref="${oldRef.split(":")[0]}:${lastCell}"/>`;
     });
-  } else if (!/<dimension\b/.test(updatedXml)) {
-    updatedXml = updatedXml.replace(/(<worksheet\b[^>]*>)/, `$1<dimension ref="${firstCell}:${lastCell}"/>`);
   }
-  entry.data = Buffer.from(updatedXml, "utf8");
-  return { buffer: writeZip(entries), matched, unknown, missingFromWorkbook: missing, columnNumber: actualCol };
+  if (!/<dimension\b/.test(xml)) return xml.replace(/(<worksheet\b[^>]*>)/, `$1<dimension ref="${firstCell}:${lastCell}"/>`);
+  return xml;
 }
+
+/** Update only students included in this physical group/section meeting. Values must be "1" or "0". */
+export function writeAttendanceColumn(
+  input: Buffer,
+  inspection: Pick<XlsxInspection, "worksheetPath" | "headerRow" | "idColumn">,
+  options: { sessionNumber: number; columnNumber: number; attendanceById: Map<string, string> },
+): AttendanceColumnResult {
+  const entries = readZip(input);
+  const entry = entries.get(inspection.worksheetPath);
+  if (!entry) throw new XlsxInputError("The selected worksheet no longer exists in this Excel file.");
+  const xml = entry.data.toString("utf8");
+  const shared = parseSharedStrings(entries.get("xl/sharedStrings.xml")?.data.toString("utf8"));
+  const rows = parseWorksheet(xml, shared, zeroNumberFormats(entries));
+  if (!rows.some((row) => row.number === inspection.headerRow)) throw new XlsxInputError("The student ID header row could not be found. Upload the roster again.");
+  const actualCol = findExistingSessionColumn(input, inspection, options.sessionNumber) ?? options.columnNumber;
+  let matched = 0;
+  const workbookIds = new Set<string>();
+  let updatedXml = xml;
+  for (const row of rows) {
+    let replacement: string | null = null;
+    if (row.number === inspection.headerRow) {
+      replacement = setWorksheetCell(row, actualCol, `Session ${options.sessionNumber}`, false);
+    } else if (row.number > inspection.headerRow) {
+      const id = normalizeUniversityId(row.cells.find((cell) => cell.column === inspection.idColumn)?.value);
+      if (id) {
+        workbookIds.add(id);
+        const value = options.attendanceById.get(id);
+        if (value === "1" || value === "0") {
+          replacement = setWorksheetCell(row, actualCol, value, true);
+          matched++;
+        }
+      }
+    }
+    if (replacement != null) updatedXml = updatedXml.replace(row.xml, () => replacement!);
+  }
+  for (const id of options.attendanceById.keys()) if (!workbookIds.has(id)) { /* counted by caller through roster matching */ }
+  updatedXml = updateWorksheetDimension(updatedXml, rows, inspection, actualCol);
+  entry.data = Buffer.from(updatedXml, "utf8");
+  return { buffer: writeZip(entries), matched, missingFromWorkbook: [...options.attendanceById.keys()].filter((id) => !workbookIds.has(id)).length, columnNumber: actualCol };
+}
+
+/** On logical-session close, convert every still-empty student cell in that column to numeric zero. */
+export function fillBlankAttendanceWithZero(
+  input: Buffer,
+  inspection: Pick<XlsxInspection, "worksheetPath" | "headerRow" | "idColumn">,
+  options: { sessionNumber: number; columnNumber: number },
+): { buffer: Buffer; filled: number; columnNumber: number } {
+  const entries = readZip(input);
+  const entry = entries.get(inspection.worksheetPath);
+  if (!entry) throw new XlsxInputError("The selected worksheet no longer exists in this Excel file.");
+  const xml = entry.data.toString("utf8");
+  const rows = parseWorksheet(xml, parseSharedStrings(entries.get("xl/sharedStrings.xml")?.data.toString("utf8")), zeroNumberFormats(entries));
+  if (!rows.some((row) => row.number === inspection.headerRow)) throw new XlsxInputError("The student ID header row could not be found. Upload the roster again.");
+  const actualCol = findExistingSessionColumn(input, inspection, options.sessionNumber) ?? options.columnNumber;
+  let updatedXml = xml;
+  let filled = 0;
+  for (const row of rows) {
+    let replacement: string | null = null;
+    if (row.number === inspection.headerRow) {
+      replacement = setWorksheetCell(row, actualCol, `Session ${options.sessionNumber}`, false);
+    } else if (row.number > inspection.headerRow) {
+      const id = normalizeUniversityId(row.cells.find((cell) => cell.column === inspection.idColumn)?.value);
+      if (!id) continue;
+      const current = row.cells.find((cell) => cell.column === actualCol);
+      if (!current || !current.value.trim()) {
+        replacement = setWorksheetCell(row, actualCol, "0", true);
+        filled++;
+      }
+    }
+    if (replacement != null) updatedXml = updatedXml.replace(row.xml, () => replacement!);
+  }
+  updatedXml = updateWorksheetDimension(updatedXml, rows, inspection, actualCol);
+  entry.data = Buffer.from(updatedXml, "utf8");
+  return { buffer: writeZip(entries), filled, columnNumber: actualCol };
+}
+

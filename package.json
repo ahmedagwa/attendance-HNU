@@ -14,7 +14,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:db": "bash supabase/tests/run-local.sh",
-    "load": "k6 run tests/load/checkin.k6.js"
+    "load": "k6 run tests/load/checkin.k6.js",
+    "test:integration": "bash tests/integration/run.sh",
+    "test:browser": "bash tests/browser/run.sh"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.0",
@@ -28,19 +30,19 @@
     "qrcode.react": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "server-only": "^0.0.1",
+    "server-only": "0.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "4.3.5",
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.6",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.5",
-    "typescript": "^5.9.3",
+    "typescript": "5.9.3",
     "vitest": "5.1.0"
   }
 }

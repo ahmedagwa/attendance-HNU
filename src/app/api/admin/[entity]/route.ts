@@ -29,7 +29,7 @@ export const POST = route<Ctx>(async (req, { params }) => {
 
   if (!isEntity(entity)) throw new ApiError(404, "not_found");
   const cfg = ENTITIES[entity];
-  const body = cfg.create.parse(await req.json().catch(() => ({})));
+  const body = await readBody(req, cfg.create as unknown as z.ZodType<Record<string, unknown>>);
   const { data, error } = await db.from(cfg.table).insert(body as never).select("id").single();
   if (error) throw new ApiError(error.code === "23505" ? 409 : 422, "create_failed", error.code === "23505" ? "That already exists." : "Could not save. Check the values and try again.");
   await audit(actor.id, `${entity}.created`, cfg.table, data.id, body as Record<string, unknown>);
@@ -41,10 +41,7 @@ export const PATCH = route<Ctx>(async (req, { params }) => {
   const entity = (await params).entity;
   if (!isEntity(entity)) throw new ApiError(404, "not_found");
   const cfg = ENTITIES[entity];
-  const raw = (await req.json().catch(() => null)) as { id?: string } & Record<string, unknown> | null;
-  const id = guid.parse(raw?.id);
-  const { id: _omit, ...rest } = raw!; void _omit;
-  const patch = (cfg.create as unknown as z.ZodObject).partial().parse(rest);
+  const { id, ...patch } = await readBody(req, (cfg.create as unknown as z.ZodObject).partial().extend({ id: guid }).strict());
   if (!Object.keys(patch).length) throw new ApiError(400, "invalid_request", "Nothing to update");
   const { error } = await adminClient().from(cfg.table).update(patch).eq("id", id);
   if (error) throw new ApiError(422, "update_failed", "Could not save. Check the values and try again.");

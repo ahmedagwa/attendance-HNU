@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { adminClient } from "@/lib/supabase/admin";
 import { hashInstallationId } from "@/lib/webauthn";
+import { logError } from "@/lib/log";
 
 export type DeviceClaim =
   | { outcome: "created" | "existing"; deviceInstallationId: string; installationHash: string }
@@ -41,10 +42,7 @@ export async function claimDeviceInstallation(userId: string, installationId: st
       .maybeSingle();
 
     if (cookieLookupError) {
-      console.error("[device-lock] cookie binding lookup failed:", {
-        code: cookieLookupError.code,
-        message: cookieLookupError.message,
-      });
+      logError("device.cookie_binding_lookup_failed", cookieLookupError, { code: cookieLookupError.code });
       throw new Error("Could not verify the saved student browser installation.");
     }
 
@@ -63,10 +61,7 @@ export async function claimDeviceInstallation(userId: string, installationId: st
         .eq("id", cookieDevice.id);
 
       if (touchError) {
-        console.error("[device-lock] failed to update cookie-bound installation:", {
-          code: touchError.code,
-          message: touchError.message,
-        });
+        logError("device.cookie_binding_touch_failed", touchError, { code: touchError.code });
         throw new Error("Could not update the student browser installation.");
       }
 
@@ -131,7 +126,7 @@ export async function hasActiveDeviceBinding(userId: string): Promise<boolean> {
     .maybeSingle();
 
   if (error) {
-    console.error("[device-lock] binding lookup failed:", { code: error.code, message: error.message });
+    logError("device.binding_lookup_failed", error, { code: error.code });
     throw new Error("Could not verify the student browser installation.");
   }
   return Boolean(data);

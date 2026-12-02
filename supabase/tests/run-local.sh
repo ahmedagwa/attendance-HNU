@@ -28,6 +28,19 @@ else
   cat "$DIR/db.out" | tail -15; echo "db.test.sql: FAIL"; exit 1
 fi
 
+if run "$APPLY -f supabase/tests/transactional_security.test.sql" >"$DIR/tx.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/tx.out"; echo "transactional_security.test.sql: PASS"
+else
+  tail -25 "$DIR/tx.out"; echo "transactional_security.test.sql: FAIL"; exit 1
+fi
+
+echo "== security assertions (privileges, RLS, secrets, input constraints) =="
+if run "$APPLY -f supabase/tests/security.test.sql" >"$DIR/sec.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/sec.out"; echo "security.test.sql: PASS"
+else
+  tail -15 "$DIR/sec.out"; echo "security.test.sql: FAIL"; exit 1
+fi
+
 echo "== concurrency: 100 students + 20 racing attempts for one student =="
 run "$PSQL -c 'create database att2' postgres"
 APPLY2="$PSQL -d att2"

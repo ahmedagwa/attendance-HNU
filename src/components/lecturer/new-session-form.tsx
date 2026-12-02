@@ -1,53 +1,66 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiFailure } from "@/lib/client/api";
 
 type GroupOption = { id: string; label: string };
+type SectionOption = { number: number; groupId: string; label: string };
+type LogicalSessionOption = { id: string; number: number };
+type SubjectOption = { id: string; code: string; name: string; assignmentRole: "professor" | "teaching_assistant" };
 type Props = {
-  subjects: { id: string; code: string; name: string }[];
+  subjects: SubjectOption[];
   halls: { id: string; name: string }[];
   groups: Record<string, GroupOption[]>;
+  sections: Record<string, SectionOption[]>;
+  logicalSessions: Record<string, LogicalSessionOption[]>;
 };
 
-export function NewSessionForm({ subjects, halls, groups }: Props) {
+export function NewSessionForm({ subjects, halls, groups, sections, logicalSessions }: Props) {
   const router = useRouter();
   const [subjectId, setSubjectId] = useState(subjects[0]?.id ?? "");
-  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(() => groups[subjects[0]?.id ?? ""]?.map((g) => g.id) ?? []);
+  const [selectedGroup, setSelectedGroup] = useState<Record<string, string>>({});
+  const [selectedSection, setSelectedSection] = useState<Record<string, string>>({});
+  const [sessionChoice, setSessionChoice] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const currentGroups = useMemo(() => groups[subjectId] ?? [], [groups, subjectId]);
-
-  useEffect(() => {
-    setSelectedGroupIds(currentGroups.map((group) => group.id));
-  }, [subjectId, currentGroups]);
-
-  function toggleGroup(groupId: string, checked: boolean) {
-    setSelectedGroupIds((current) => checked
-      ? [...new Set([...current, groupId])]
-      : current.filter((id) => id !== groupId));
-  }
+  const currentSubject = useMemo(() => subjects.find((subject) => subject.id === subjectId) ?? subjects[0], [subjects, subjectId]);
+  const isTA = currentSubject?.assignmentRole === "teaching_assistant";
+  const currentGroups = groups[subjectId] ?? [];
+  const currentSections = sections[subjectId] ?? [];
+  const currentLogicalSessions = logicalSessions[subjectId] ?? [];
+  const selectedLogicalId = sessionChoice[subjectId] ?? currentLogicalSessions.at(-1)?.id ?? "new";
+  const startNew = selectedLogicalId === "new" || currentLogicalSessions.length === 0;
+  const selectedGroupId = isTA
+    ? (currentSections.find((section) => String(section.number) === (selectedSection[subjectId] ?? String(currentSections[0]?.number ?? "")))?.groupId ?? "")
+    : (selectedGroup[subjectId] ?? currentGroups[0]?.id ?? "");
+  const selectedSectionNumber = isTA
+    ? Number(selectedSection[subjectId] ?? currentSections[0]?.number ?? 0)
+    : null;
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!selectedGroupIds.length) { setError("Select at least one student group."); return; }
+    if (!selectedGroupId) { setError(isTA ? "Select a section." : "Select a group."); return; }
+    if (isTA && (!selectedSectionNumber || selectedSectionNumber < 1 || selectedSectionNumber > 6)) { setError("Select a valid section."); return; }
     setBusy(true); setError(null);
     const form = new FormData(e.currentTarget);
     try {
-      const { id } = await api<{ id: string }>("/api/sessions", {
+      const { id, workbookFinalizationPending } = await api<{ id: string; workbookFinalizationPending: boolean }>("/api/sessions", {
         body: {
           subjectId,
-          groupIds: selectedGroupIds,
+          groupId: selectedGroupId,
+          sectionNumber: selectedSectionNumber,
           hallId: String(form.get("hallId") ?? ""),
           lateThresholdMinutes: Number(form.get("late")),
+          teachingSessionId: startNew ? null : selectedLogicalId,
+          startNewTeachingSession: startNew,
         },
       });
-      router.push(`/lecturer/sessions/${id}/projector`);
+      router.push(`/lecturer/sessions/${id}/projector${workbookFinalizationPending ? "?workbook=pending" : ""}`);
     } catch (err) {
       if (err instanceof ApiFailure && err.code === "session_already_open") {
-        setError("A session is already open for one or more selected groups. Only the staff member who opened that session can manage it. Choose another available group or coordinate with the teaching team.");
+        setError("An active meeting already covers this group or section. Close that meeting first, or coordinate with the other teaching staff member.");
       } else {
-        setError(err instanceof ApiFailure ? err.message : "Could not start the session.");
+        setError(err instanceof ApiFailure ? err.message : "Could not start the meeting.");
       }
       setBusy(false);
     }
@@ -60,24 +73,39 @@ export function NewSessionForm({ subjects, halls, groups }: Props) {
       <label className="block">
         <span className="mb-1 block text-sm font-semibold">Subject</span>
         <select className="input" value={subjectId} onChange={(event) => setSubjectId(event.target.value)} required>
-          {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} ({subject.code})</option>)}
+          {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} ({subject.code}) · {subject.assignmentRole === "professor" ? "Professor" : "Teaching assistant"}</option>)}
         </select>
       </label>
 
+      <label className="block">
+        <span className="mb-1 block text-sm font-semibold">{isTA ? "Section" : "Group"}</span>
+        {isTA ? (
+          <select className="input" value={selectedSection[subjectId] ?? String(currentSections[0]?.number ?? "")} onChange={(event) => setSelectedSection((all) => ({ ...all, [subjectId]: event.target.value }))} required>
+            {currentSections.map((section) => <option key={`${section.groupId}-${section.number}`} value={section.number}>{section.label}</option>)}
+          </select>
+        ) : (
+          <select className="input" value={selectedGroup[subjectId] ?? currentGroups[0]?.id ?? ""} onChange={(event) => setSelectedGroup((all) => ({ ...all, [subjectId]: event.target.value }))} required>
+            {currentGroups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
+          </select>
+        )}
+        {isTA
+          ? <p className="mt-1 text-xs text-ink-soft">The selected section is limited to its enrolled students. Sections 1–3 belong to Group 1; Sections 4–6 belong to Group 2.</p>
+          : <p className="mt-1 text-xs text-ink-soft">A professor's meeting includes every section belonging to the selected group.</p>}
+      </label>
+
       <fieldset className="space-y-2">
-        <legend className="mb-1 text-sm font-semibold">Groups included in this session</legend>
-        {currentGroups.length ? currentGroups.map((group) => (
-          <label key={group.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3">
-            <input
-              type="checkbox"
-              className="size-5 accent-teal"
-              checked={selectedGroupIds.includes(group.id)}
-              onChange={(event) => toggleGroup(group.id, event.target.checked)}
-            />
-            <span>{group.label}</span>
+        <legend className="mb-1 text-sm font-semibold">Numbered workbook session</legend>
+        {currentLogicalSessions.map((item) => (
+          <label key={item.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3">
+            <input type="radio" name="logical-session" className="size-4 accent-teal" checked={selectedLogicalId === item.id} onChange={() => setSessionChoice((all) => ({ ...all, [subjectId]: item.id }))}/>
+            <span className="font-semibold">Continue Session {item.number}</span>
+            <span className="ml-auto text-xs text-ink-soft">Same Excel column</span>
           </label>
-        )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No groups have enrolled students in this subject yet.</p>}
-        {currentGroups.length > 1 && <p className="text-xs text-ink-soft">Select both groups to host one shared session and display one shared QR code.</p>}
+        ))}
+        <label className="flex min-h-11 items-start gap-3 rounded-lg border border-line px-3 py-2">
+          <input type="radio" name="logical-session" className="mt-1 size-4 accent-teal" checked={startNew} onChange={() => setSessionChoice((all) => ({ ...all, [subjectId]: "new" }))}/>
+          <span><span className="block font-semibold">Start a new numbered session</span><span className="block text-xs text-ink-soft">Closes the previous session for this subject and fills its remaining blank workbook cells with 0.</span></span>
+        </label>
       </fieldset>
 
       <label className="block">
@@ -89,16 +117,12 @@ export function NewSessionForm({ subjects, halls, groups }: Props) {
 
       <label className="block">
         <span className="mb-1 block text-sm font-semibold">Mark students late after</span>
-        <div className="flex items-center gap-2"><input name="late" type="number" min={0} max={180} defaultValue={15} className="input w-28" /><span>minutes</span></div>
+        <div className="flex items-center gap-2"><input name="late" type="number" min={0} max={180} defaultValue={15} className="input w-28"/><span>minutes</span></div>
       </label>
 
-      <div className="rounded-lg bg-chalk p-3 text-sm">
-        <span className="font-semibold">Selected: </span>
-        {currentGroups.filter((group) => selectedGroupIds.includes(group.id)).map((group) => group.label).join(", ") || "No groups selected"}
-      </div>
       {error && <p role="alert" className="rounded-lg bg-bad-bg p-3 text-sm text-bad">{error}</p>}
-      <button className="btn btn-primary w-full" disabled={busy || !currentGroups.length || !halls.length || !selectedGroupIds.length}>
-        {busy ? "Starting…" : "Start session and open projector"}
+      <button className="btn btn-primary w-full" disabled={busy || !halls.length || (isTA ? !currentSections.length : !currentGroups.length)}>
+        {busy ? "Starting…" : "Start meeting and open projector"}
       </button>
     </form>
   );

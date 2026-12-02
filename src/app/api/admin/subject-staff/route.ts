@@ -4,12 +4,12 @@ import { adminClient } from "@/lib/supabase/admin";
 import { ApiError, json, readBody, route } from "@/lib/http";
 import { guid } from "@/lib/ids";
 
-const assignmentSchema = z.object({
+const assignmentSchema = z.strictObject({
   subjectId: guid,
   userId: guid,
   assignmentRole: z.enum(["professor", "teaching_assistant"]),
 });
-const removalSchema = z.object({ subjectId: guid, userId: guid });
+const removalSchema = z.strictObject({ subjectId: guid, userId: guid });
 
 export const POST = route(async (req) => {
   const actor = await requireActor("admin");

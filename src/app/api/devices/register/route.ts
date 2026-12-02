@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { requireActor } from "@/lib/auth";
+import { installationId } from "@/lib/validation";
 import { ApiError, json, readBody, route } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
 import { claimDeviceInstallation } from "@/lib/device-installation";
 
-const schema = z.object({ installationId: z.string().min(16).max(64) });
+const schema = z.strictObject({ installationId });
 
 /**
  * Called immediately after sign-in and again after passkey enrollment.
