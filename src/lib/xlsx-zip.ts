@@ -308,17 +308,16 @@ function findIdHeader(rows: RowData[], forcedHeader?: string) {
     : "I couldn't identify the student ID column. Accepted headers include Student ID, University ID, or كود الطالب.");
 }
 
-function findCohortColumn(row: RowData, kind: "group" | "section") {
+function findOptionalCohortColumn(row: RowData, kind: "group" | "section") {
   const aliases = kind === "group"
     ? new Set(["group", "groupno", "groupnumber", "groupid", "رقمالمجموعة", "المجموعة"])
     : new Set(["section", "sectionno", "sectionnumber", "sectionid", "رقمالشعبة", "الشعبة", "سكشن", "رقمالسكشن"]);
   const matches = row.cells.filter((cell) => aliases.has(normalizedHeader(cell.value)));
-  if (matches.length !== 1) {
+  if (matches.length > 1) {
     const label = kind === "group" ? "Group No." : "Section No.";
-    if (matches.length > 1) throw new XlsxInputError(`More than one ${label} column was found in the student header row.`);
-    throw new XlsxInputError(`The roster must contain a “${label}” column on the same header row as the student ID.`);
+    throw new XlsxInputError(`More than one ${label} column was found in the student header row.`);
   }
-  return matches[0];
+  return matches[0] ?? null;
 }
 
 function parseRosterNumber(value: unknown, label: string, studentId: string) {
@@ -356,35 +355,53 @@ export function inspectXlsxWorkbook(input: Buffer, forcedIdHeader?: string): Xls
     throw new XlsxInputError("No worksheet with a recognizable student ID column was found.");
   }
 
-  const groupCell = findCohortColumn(selected.header.row, "group");
-  const sectionCell = findCohortColumn(selected.header.row, "section");
-  const dataRows = selected.rows.filter((row) => row.number > selected!.header.row.number);
+  const groupCell = findOptionalCohortColumn(selected.header.row, "group");
+  const sectionCell = findOptionalCohortColumn(selected.header.row, "section");
+  // Cohort columns are optional. They are only imported when both exist;
+  // otherwise Group/Section assignments already stored in enrollments remain unchanged.
+  const importCohorts = Boolean(groupCell && sectionCell);
+  const studentIds: string[] = [];
   const rosterAssignments: XlsxInspection["rosterAssignments"] = [];
   const seen = new Set<string>();
+  const dataRows = selected.rows.filter((row) => row.number > selected!.header.row.number);
   for (const row of dataRows) {
-    const universityId = normalizeUniversityId(row.cells.find((cell) => cell.column === selected!.header.cell.column)?.value);
+    const universityId = normalizeUniversityId(
+      row.cells.find((cell) => cell.column === selected!.header.cell.column)?.value,
+    );
     if (!universityId) continue;
-    if (seen.has(universityId)) throw new XlsxInputError(`The ID column contains duplicate student ID “${universityId}”. Each student must appear only once.`);
+    if (seen.has(universityId)) {
+      throw new XlsxInputError(`The ID column contains duplicate student ID “${universityId}”. Each student must appear only once.`);
+    }
     seen.add(universityId);
-    const groupNumber = parseRosterNumber(row.cells.find((cell) => cell.column === groupCell.column)?.value, "Group No.", universityId);
-    const sectionNumber = parseRosterNumber(row.cells.find((cell) => cell.column === sectionCell.column)?.value, "Section No.", universityId);
-    if (![1, 2].includes(groupNumber) || sectionNumber < 1 || sectionNumber > 6) {
-      throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} must have Group No. 1 or 2 and Section No. 1 through 6.`);
+    studentIds.push(universityId);
+
+    if (importCohorts) {
+      const groupNumber = parseRosterNumber(row.cells.find((cell) => cell.column === groupCell!.column)?.value, "Group No.", universityId);
+      const sectionNumber = parseRosterNumber(row.cells.find((cell) => cell.column === sectionCell!.column)?.value, "Section No.", universityId);
+      if (![1, 2].includes(groupNumber) || sectionNumber < 1 || sectionNumber > 6) {
+        throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} must have Group No. 1 or 2 and Section No. 1 through 6.`);
+      }
+      const expectedGroup = sectionNumber <= 3 ? 1 : 2;
+      if (groupNumber !== expectedGroup) {
+        throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} is assigned to Group ${groupNumber}, but Section ${sectionNumber} belongs to Group ${expectedGroup}. Correct the Group No. or Section No. in the roster.`);
+      }
+      rosterAssignments.push({ universityId, groupNumber, sectionNumber, sourceRow: row.number });
     }
-    const expectedGroup = sectionNumber <= 3 ? 1 : 2;
-    if (groupNumber !== expectedGroup) {
-      throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} is assigned to Group ${groupNumber}, but Section ${sectionNumber} belongs to Group ${expectedGroup}. Correct the Group No. or Section No. in the roster.`);
-    }
-    rosterAssignments.push({ universityId, groupNumber, sectionNumber, sourceRow: row.number });
   }
-  if (!rosterAssignments.length) throw new XlsxInputError("The detected student ID column has no student IDs below its header row.");
+  if (!studentIds.length) throw new XlsxInputError("The detected student ID column has no student IDs below its header row.");
+
   const maxColumn = Math.max(0, ...selected.rows.flatMap((row) => row.cells.map((cell) => cell.column)));
   const maxRow = Math.max(0, ...selected.rows.map((row) => row.number));
   return {
-    sheetName: selected.sheet.name, worksheetPath: selected.sheet.path,
-    headerRow: selected.header.row.number, idColumn: selected.header.cell.column,
-    idHeader: selected.header.cell.value, maxColumn, maxRow,
-    studentIds: rosterAssignments.map((item) => item.universityId), rosterAssignments,
+    sheetName: selected.sheet.name,
+    worksheetPath: selected.sheet.path,
+    headerRow: selected.header.row.number,
+    idColumn: selected.header.cell.column,
+    idHeader: selected.header.cell.value,
+    maxColumn,
+    maxRow,
+    studentIds,
+    rosterAssignments,
   };
 }
 

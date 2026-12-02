@@ -223,7 +223,9 @@ begin
     v_group_id := p_group_id;
     select nullif(substring(g.group_code from '[0-9]+'), '')::integer
       into v_group_number from public.student_groups g where g.id = v_group_id;
-    if v_group_number is distinct from case when p_section_number <= 3 then 1 else 2 end then
+    if v_group_number is null
+       or (p_section_number <= 3 and v_group_number <> 1)
+       or (p_section_number >= 4 and v_group_number <> 2) then
       raise exception 'The selected section does not belong to the selected group.' using errcode = '22023';
     end if;
     if exists (
@@ -701,7 +703,9 @@ begin
     end if;
     v_group_number := (v_item ->> 'groupNumber')::integer;
     v_section_number := (v_item ->> 'sectionNumber')::integer;
-    if v_group_number <> case when v_section_number <= 3 then 1 else 2 end then
+    if v_group_number is null
+       or (v_section_number <= 3 and v_group_number <> 1)
+       or (v_section_number >= 4 and v_group_number <> 2) then
       raise exception 'Section % belongs to Group %, not Group %.', v_section_number,
         case when v_section_number <= 3 then 1 else 2 end, v_group_number using errcode = '22023';
     end if;

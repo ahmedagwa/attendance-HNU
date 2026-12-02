@@ -61,66 +61,39 @@ export const POST = route(async (request) => {
     throw error;
   }
   const { data: existingEnrollments, error: enrollmentError } = await db.from("enrollments")
-    .select("student_id, group_id, student:profiles(university_id), group:student_groups(group_code)")
+    .select("student_id, student:profiles(university_id)")
     .eq("subject_id", subjectId);
   if (enrollmentError) throw new Error(`Could not load current subject enrollment: ${enrollmentError.message}`);
-  const enrollmentByUniversityId = new Map<string, { studentId: string; groupId: string; groupNumber: number | null }>();
+
+  const enrollmentByUniversityId = new Map<string, string>();
   for (const row of (existingEnrollments ?? []) as unknown as Array<{
-    student_id: string; group_id: string; student: { university_id: string } | null; group: { group_code: string } | null;
+    student_id: string;
+    student: { university_id: string } | null;
   }>) {
     const universityId = normalizeUniversityId(row.student?.university_id);
-    if (!universityId) throw new ApiError(422, "student_id_missing", "Every enrolled student must have a university ID before importing the complete subject roster.");
-    if (enrollmentByUniversityId.has(universityId)) throw new ApiError(422, "duplicate_enrollment_id", `More than one enrolled student has the normalized university ID ${universityId}. Correct the student records first.`);
-    const digits = String(row.group?.group_code ?? "").match(/\d+/)?.[0];
-    enrollmentByUniversityId.set(universityId, {
-      studentId: row.student_id,
-      groupId: row.group_id,
-      groupNumber: digits ? Number(digits) : null,
-    });
-  }
-  const { data: configuredGroups, error: groupError } = await db.from("student_groups")
-    .select("id, group_code");
-  if (groupError) throw new Error(`Could not load configured student groups: ${groupError.message}`);
-  const groupIdsByNumber = new Map<number, Set<string>>();
-  for (const row of (configuredGroups ?? []) as Array<{ id: string; group_code: string }>) {
-    const digits = String(row.group_code ?? "").match(/\d+/)?.[0];
-    if (!digits) continue;
-    const number = Number(digits);
-    if (number !== 1 && number !== 2) continue;
-    const list = groupIdsByNumber.get(number) ?? new Set<string>();
-    list.add(row.id);
-    groupIdsByNumber.set(number, list);
-  }
-  const enrollmentUpdates: Array<{ subject_id: string; student_id: string; group_id: string; section_number: number }> = [];
-  const notEnrolled: string[] = [];
-  for (const rosterStudent of inspection.rosterAssignments) {
-    const current = enrollmentByUniversityId.get(rosterStudent.universityId);
-    if (!current) { notEnrolled.push(rosterStudent.universityId); continue; }
-    let groupId = current.groupNumber === rosterStudent.groupNumber ? current.groupId : "";
-    if (!groupId) {
-      const candidates = [...(groupIdsByNumber.get(rosterStudent.groupNumber) ?? new Set<string>())];
-      if (candidates.length !== 1) {
-        throw new ApiError(422, "group_mapping_ambiguous", `Group ${rosterStudent.groupNumber} must match exactly one configured student group. Check the group codes on the Academics page.`);
-      }
-      groupId = candidates[0];
+    if (!universityId) {
+      throw new ApiError(422, "student_id_missing", "Every enrolled student must have a university ID before importing the complete subject roster.");
     }
-    enrollmentUpdates.push({
-      subject_id: subjectId,
-      student_id: current.studentId,
-      group_id: groupId,
-      section_number: rosterStudent.sectionNumber,
-    });
+    if (enrollmentByUniversityId.has(universityId)) {
+      throw new ApiError(422, "duplicate_enrollment_id", `More than one enrolled student has the normalized university ID ${universityId}. Correct the student records first.`);
+    }
+    enrollmentByUniversityId.set(universityId, row.student_id);
   }
+
+  const notEnrolled = inspection.studentIds.filter((id) => !enrollmentByUniversityId.has(id));
   if (notEnrolled.length) {
     const shown = notEnrolled.slice(0, 8).join(", ");
     throw new ApiError(422, "roster_students_not_enrolled", `The workbook contains ${notEnrolled.length} student(s) who are not enrolled in this subject. Enrol them on the Academics page first. Examples: ${shown}${notEnrolled.length > 8 ? " …" : ""}`);
   }
-  const uploadedIds = new Set(inspection.rosterAssignments.map((item) => item.universityId));
+
+  const uploadedIds = new Set(inspection.studentIds);
   const missingFromWorkbook = [...enrollmentByUniversityId.keys()].filter((id) => !uploadedIds.has(id));
   if (missingFromWorkbook.length) {
     const shown = missingFromWorkbook.slice(0, 8).join(", ");
     throw new ApiError(422, "roster_incomplete", `The workbook is missing ${missingFromWorkbook.length} student(s) enrolled in this subject. A complete roster is required. Examples: ${shown}${missingFromWorkbook.length > 8 ? " …" : ""}`);
   }
+
+  const cohortAssignmentCount = inspection.rosterAssignments.length;
   const path = `${actor.id}/${subjectId}/${randomUUID()}.xlsx`;
   const safeName = cleanText(file.name).replace(/[\\/:*?"<>|]/g, "_").slice(0, 180) || "university-roster.xlsx";
   const lockToken = existing ? randomUUID() : null;
@@ -180,17 +153,24 @@ export const POST = route(async (request) => {
       savedId = inserted.id;
     }
 
-    // Cohort updates and mapping-history reset happen in one database
-    // transaction. An invalid student/group/section aborts the whole import.
-    const { data: importedCount, error: importError } = await db.rpc("commit_staff_roster_import", {
-      p_workbook_id: savedId,
-      p_assignments: inspection.rosterAssignments.map((item) => ({
-        universityId: item.universityId,
-        groupNumber: item.groupNumber,
-        sectionNumber: item.sectionNumber,
-      })),
-    });
-    if (importError || Number(importedCount) !== enrollmentUpdates.length) {
+    // Student ID is always the matching key. If both optional cohort columns
+    // are present, their values update the matched student's enrollment; when
+    // absent, existing group/section assignments are left untouched.
+    const importResult = inspection.rosterAssignments.length
+      ? await db.rpc("commit_staff_roster_import", {
+          p_workbook_id: savedId,
+          p_assignments: inspection.rosterAssignments.map((item) => ({
+            universityId: item.universityId,
+            groupNumber: item.groupNumber,
+            sectionNumber: item.sectionNumber,
+          })),
+        })
+      : await db.rpc("commit_staff_roster_import_ids", {
+          p_workbook_id: savedId,
+          p_student_ids: inspection.studentIds,
+        });
+    const { data: importedCount, error: importError } = importResult;
+    if (importError || Number(importedCount) !== inspection.studentIds.length) {
       if (existing) {
         const { error: rollbackError } = await db.from("staff_roster_workbooks").update({
           storage_path: existing.storage_path,
@@ -209,9 +189,12 @@ export const POST = route(async (request) => {
         if (deleteError) throw new Error(`Roster import failed and the new workbook record could not be removed: ${deleteError.message}`);
       }
       if (importError?.code === "22023" || importError?.code === "P0002") {
-        throw new ApiError(422, "roster_cohort_import_failed", "The roster could not be imported. Check that every student is already enrolled and that each Group No. matches its Section No.");
+        if (inspection.rosterAssignments.length) {
+          throw new ApiError(422, "roster_cohort_import_failed", "The optional Group No. / Section No. values could not be applied. Check the configured groups and the Group 1 / Sections 1–3, Group 2 / Sections 4–6 mapping.");
+        }
+        throw new ApiError(422, "roster_student_import_failed", "The roster could not be imported. Check that every student ID belongs to exactly one student already enrolled in this subject and that the workbook contains the complete roster.");
       }
-      throw new Error(`Could not import group and section numbers from the roster: ${importError?.message ?? "The database updated an unexpected number of students."}`);
+      throw new Error(`Could not match the workbook student IDs: ${importError?.message ?? "The database matched an unexpected number of students."}`);
     }
 
     if (existing?.storage_path && existing.storage_path !== path) {
@@ -233,7 +216,8 @@ export const POST = route(async (request) => {
     worksheet: inspection.sheetName,
     id_header: inspection.idHeader,
     students: inspection.studentIds.length,
-    section_assignments_imported: enrollmentUpdates.length,
+    students_matched: inspection.studentIds.length,
+    cohort_assignments_imported: cohortAssignmentCount,
     historical_sessions_updated: backfill.updated,
     historical_sessions_failed: backfill.failed,
   });
@@ -245,7 +229,8 @@ export const POST = route(async (request) => {
     worksheet: inspection.sheetName,
     idHeader: inspection.idHeader,
     students: inspection.studentIds.length,
-    cohortAssignmentsUpdated: enrollmentUpdates.length,
+    studentsMatched: inspection.studentIds.length,
+    cohortAssignmentsUpdated: cohortAssignmentCount,
     sessionsFound: backfill.sessionsFound,
     sessionsUpdated: backfill.updated,
     sessionsFailed: backfill.failed,
