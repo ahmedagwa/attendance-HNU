@@ -9,7 +9,11 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
 export const ENTITIES = {
   groups: {
     table: "student_groups",
-    create: z.strictObject({ group_code: groupCode, name: label(1, 80), academic_year: academicYear }),
+    create: z.strictObject({ group_code: groupCode, name: label(1, 80), academic_year: academicYear, is_active: z.boolean().default(true) }),
+  },
+  sections: {
+    table: "academic_sections",
+    create: z.strictObject({ section_number: z.number().int().min(1).max(6), name: label(1, 80).default("Section"), is_active: z.boolean().default(true) }),
   },
   halls: {
     table: "halls",

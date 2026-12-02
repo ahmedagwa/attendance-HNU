@@ -19,17 +19,18 @@ export default async function NewSession() {
   if (assignmentsError) throw new Error(`Could not load your teaching assignments: ${assignmentsError.message}`);
   const roleBySubject = new Map((assignments ?? []).map((row) => [row.subject_id, row.assignment_role]));
   const subjectIds = [...roleBySubject.keys()];
-  const [{ data: subjects, error: subjectsError }, { data: halls, error: hallsError }, { data: groupRows, error: groupsError }, { data: logicalRows, error: logicalError }] = await Promise.all([
+  const [{ data: subjects, error: subjectsError }, { data: halls, error: hallsError }, { data: groupRows, error: groupsError }, { data: sectionRows, error: sectionsError }, { data: logicalRows, error: logicalError }] = await Promise.all([
     subjectIds.length
       ? db.from("subjects").select("id, code, name").in("id", subjectIds).eq("is_active", true).order("code")
       : Promise.resolve({ data: [] as Array<{ id: string; code: string; name: string }>, error: null }),
     db.from("halls").select("id, name").eq("is_active", true).order("name"),
-    db.from("student_groups").select("id, group_code, name").order("group_code"),
+    db.from("student_groups").select("id, group_code, name").eq("is_active", true).order("group_code"),
+    db.from("academic_sections").select("section_number, name").eq("is_active", true).order("section_number"),
     subjectIds.length
       ? db.from("teaching_sessions").select("id, subject_id, session_number, opened_at").eq("staff_user_id", actor.id).eq("status", "open").order("session_number", { ascending: true })
       : Promise.resolve({ data: [] as Array<{ id: string; subject_id: string; session_number: number; opened_at: string }>, error: null }),
   ]);
-  for (const [resource, error] of [["subjects", subjectsError], ["halls", hallsError], ["groups", groupsError], ["numbered sessions", logicalError]] as const) {
+  for (const [resource, error] of [["subjects", subjectsError], ["halls", hallsError], ["groups", groupsError], ["sections", sectionsError], ["numbered sessions", logicalError]] as const) {
     if (error) throw new Error(`Could not load ${resource} for session creation: ${error.message}`);
   }
 
@@ -47,9 +48,9 @@ export default async function NewSession() {
   const sections: Record<string, SectionOption[]> = {};
   for (const subjectId of subjectIds) {
     groups[subjectId] = allGroups;
-    sections[subjectId] = Array.from({ length: 6 }, (_, index) => ({
-      number: index + 1,
-      label: `Section ${index + 1}`,
+    sections[subjectId] = (sectionRows ?? []).map((section) => ({
+      number: Number(section.section_number),
+      label: section.name && section.name !== "Section" ? section.name : `Section ${section.section_number}`,
     }));
   }
 

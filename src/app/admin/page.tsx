@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { adminClient } from "@/lib/supabase/admin";
+import { SemesterResetAction } from "@/components/admin/semester-reset-action";
 
 export const metadata = { title: "Overview" };
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function AdminHome() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         {tiles.map(([label, n, href]) => <Link key={label} href={href} className="panel p-4 hover:border-teal"><p className="font-display text-3xl font-bold tabular-nums">{n}</p><p className="text-sm text-ink-soft">{label}</p></Link>)}
       </div>
+      <SemesterResetAction />
     </div>
   );
 }

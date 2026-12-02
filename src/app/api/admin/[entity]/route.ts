@@ -56,9 +56,19 @@ export const POST = route<Ctx>(async (req, { params }) => {
   if (!isEntity(entity)) throw new ApiError(404, "not_found");
   const cfg = ENTITIES[entity];
   const body = await readBody(req, cfg.create as unknown as z.ZodType<Record<string, unknown>>);
-  const { data, error } = await db.from(cfg.table).insert(body as never).select("id").single();
-  if (error) throw new ApiError(error.code === "23505" ? 409 : 422, "create_failed", error.code === "23505" ? "That already exists." : "Could not save. Check the values and try again.");
-  await audit(actor.id, `${entity}.created`, cfg.table, data.id, body as Record<string, unknown>);
+  let data: { id: string } | null = null;
+  let error: { code: string } | null = null;
+  if (entity === "sections") {
+    const result = await db.from("academic_sections").upsert(body as never, { onConflict: "section_number" }).select("id").single();
+    data = result.data;
+    error = result.error;
+  } else {
+    const result = await db.from(cfg.table).insert(body as never).select("id").single();
+    data = result.data;
+    error = result.error;
+  }
+  if (error || !data) throw new ApiError(error?.code === "23505" ? 409 : 422, "create_failed", error?.code === "23505" ? "That already exists." : "Could not save. Check the values and try again.");
+  await audit(actor.id, `${entity}.created_or_restored`, cfg.table, data.id, body as Record<string, unknown>);
   return json({ id: data.id }, 201);
 });
 
@@ -77,9 +87,31 @@ export const PATCH = route<Ctx>(async (req, { params }) => {
 
 export const DELETE = route<Ctx>(async (req, { params }) => {
   const actor = await requireActor("admin");
-  if ((await params).entity !== "enrollments") throw new ApiError(405, "method_not_allowed", "Deactivate instead of deleting.");
-  const { subjectId, studentId } = await readBody(req, unenrollSchema);
-  await adminClient().from("enrollments").delete().eq("subject_id", subjectId).eq("student_id", studentId);
-  await audit(actor.id, "enrollment.removed", "subject", subjectId, { student_id: studentId });
-  return json({ ok: true });
+  const entity = (await params).entity;
+  const db = adminClient();
+
+  if (entity === "enrollments") {
+    const { subjectId, studentId } = await readBody(req, unenrollSchema);
+    const { error } = await db.from("enrollments").delete().eq("subject_id", subjectId).eq("student_id", studentId);
+    if (error) throw new ApiError(422, "enrollment_delete_failed", "Could not remove this enrollment.");
+    await audit(actor.id, "enrollment.removed", "subject", subjectId, { student_id: studentId });
+    return json({ ok: true });
+  }
+
+  if (entity !== "groups" && entity !== "halls" && entity !== "sections") {
+    throw new ApiError(405, "method_not_allowed", "This resource cannot be deleted here.");
+  }
+  const { id } = await readBody(req, z.strictObject({ id: guid }));
+  const { data, error } = await db.rpc("admin_remove_academic_resource", {
+    p_resource_type: entity,
+    p_resource_id: id,
+  });
+  if (error) {
+    if (error.code === "P0002") throw new ApiError(404, "resource_not_found", "This academic resource no longer exists.");
+    throw new ApiError(422, "resource_delete_failed", "Could not remove this resource. Refresh and try again.");
+  }
+  const result = data as { status?: string; reference_count?: number } | null;
+  const status = result?.status ?? "deactivated";
+  await audit(actor.id, `${entity}.${status}`, entity, id, { reference_count: result?.reference_count ?? 0 });
+  return json({ status, referenceCount: result?.reference_count ?? 0 });
 });

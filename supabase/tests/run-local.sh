@@ -59,6 +59,18 @@ else
   tail -25 "$DIR/subjects.out"; echo "admin_subjects.test.sql: FAIL"; exit 1
 fi
 
+if run "$APPLY -f supabase/tests/admin_resource_deletion.test.sql" >"$DIR/resources.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/resources.out"; echo "admin_resource_deletion.test.sql: PASS"
+else
+  tail -30 "$DIR/resources.out"; echo "admin_resource_deletion.test.sql: FAIL"; exit 1
+fi
+
+if run "$APPLY -f supabase/tests/semester_reset.test.sql" >"$DIR/semester.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/semester.out"; echo "semester_reset.test.sql: PASS"
+else
+  tail -35 "$DIR/semester.out"; echo "semester_reset.test.sql: FAIL"; exit 1
+fi
+
 echo "== concurrency: 100 students + 20 racing attempts for one student =="
 run "$PSQL -c 'create database att2' postgres"
 APPLY2="$PSQL -d att2"

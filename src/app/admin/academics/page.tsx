@@ -2,6 +2,7 @@ import { adminClient } from "@/lib/supabase/admin";
 import { logError } from "@/lib/log";
 import { ApiForm } from "@/components/admin/api-form";
 import { SubjectActions } from "@/components/admin/subject-actions";
+import { AcademicResourceAction } from "@/components/admin/academic-resource-action";
 
 export const metadata = { title: "Academics" };
 export const dynamic = "force-dynamic";
@@ -22,8 +23,9 @@ function Card({ title, children, note }: { title: string; children: React.ReactN
 
 export default async function Academics() {
   const db = adminClient();
-  const [groupsResult, hallsResult, subjectsResult, lecturersResult, staffResult] = await Promise.all([
-    db.from("student_groups").select("id, group_code, name, academic_year").order("group_code"),
+  const [groupsResult, sectionsResult, hallsResult, subjectsResult, lecturersResult, staffResult] = await Promise.all([
+    db.from("student_groups").select("id, group_code, name, academic_year, is_active").order("group_code"),
+    db.from("academic_sections").select("id, section_number, name, is_active").order("section_number"),
     db.from("halls").select("id, name, latitude, longitude, allowed_radius_meters, max_gps_accuracy_meters, is_active").order("name"),
     db.from("subjects").select("id, code, name, attendance_required_percent, is_active").order("code"),
     db.from("profiles").select("id, full_name, university_id").eq("role", "lecturer").eq("account_status", "active").order("full_name"),
@@ -31,13 +33,14 @@ export default async function Academics() {
   ]);
 
   const { data: groups, error: groupsError } = groupsResult;
+  const { data: sections, error: sectionsError } = sectionsResult;
   const { data: halls, error: hallsError } = hallsResult;
   const { data: subjects, error: subjectsError } = subjectsResult;
   const { data: lecturers, error: lecturersError } = lecturersResult;
   const { data: staffAssignments, error: staffError } = staffResult;
 
   for (const [label, error] of [
-    ["groups", groupsError], ["halls", hallsError], ["subjects", subjectsError],
+    ["groups", groupsError], ["sections", sectionsError], ["halls", hallsError], ["subjects", subjectsError],
     ["lecturers", lecturersError], ["subject staff", staffError],
   ] as const) {
     if (error) logError("admin.academics.load_failed", error, { resource: label, code: error.code });
@@ -59,7 +62,10 @@ export default async function Academics() {
 
   const isLegacySectionGroup = (group: { group_code: string; name: string }) =>
     /^section(?:\s|$)/i.test(group.group_code.trim()) || /^section(?:\s|$)/i.test(group.name.trim());
-  const configuredGroups = (groups ?? []).filter((group) => !isLegacySectionGroup(group));
+  const allConfiguredGroups = (groups ?? []).filter((group) => !isLegacySectionGroup(group));
+  const legacySectionGroups = (groups ?? []).filter(isLegacySectionGroup);
+  const configuredGroups = allConfiguredGroups.filter((group) => group.is_active);
+  const configuredSections = sections ?? [];
   const groupLabel = (group: { group_code: string; name: string }) => {
     const code = group.group_code.trim();
     const name = group.name.trim();
@@ -67,8 +73,8 @@ export default async function Academics() {
   };
   const opt = {
     groups: configuredGroups.map((group) => ({ value: group.id, label: groupLabel(group) })),
-    sections: Array.from({ length: 6 }, (_, index) => ({ value: String(index + 1), label: `Section ${index + 1}` })),
-    halls: (halls ?? []).map((hall) => ({ value: hall.id, label: hall.name })),
+    sections: configuredSections.filter((section) => section.is_active).map((section) => ({ value: String(section.section_number), label: section.name && section.name !== "Section" ? section.name : `Section ${section.section_number}` })),
+    halls: (halls ?? []).filter((hall) => hall.is_active).map((hall) => ({ value: hall.id, label: hall.name })),
     subjects: (subjects ?? []).map((subject) => ({ value: subject.id, label: `${subject.code} · ${subject.name}` })),
     lecturers: (lecturers ?? []).map((person) => ({ value: person.id, label: `${person.full_name} (${person.university_id})` })),
   };
@@ -77,9 +83,10 @@ export default async function Academics() {
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Academics</h1>
 
-      {(groupsError || hallsError || subjectsError || lecturersError || staffError) && (
+      {(groupsError || sectionsError || hallsError || subjectsError || lecturersError || staffError) && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
           Some academic data could not be loaded. Check the server logs for the exact Supabase query error.
+          {sectionsError && <p className="mt-1">Sections: {sectionsError.message} ({sectionsError.code})</p>}
           {subjectsError && <p className="mt-1">Subjects: {subjectsError.message} ({subjectsError.code})</p>}
           {lecturersError && <p className="mt-1">Lecturers: {lecturersError.message} ({lecturersError.code})</p>}
           {staffError && <p className="mt-1">Teaching team: {staffError.message} ({staffError.code})</p>}
@@ -87,21 +94,44 @@ export default async function Academics() {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Student groups">
+        <Card title="Student groups" note="Groups are managed independently from sections. Removing a group that is already referenced will deactivate it and preserve its enrollment and attendance history.">
           <ApiForm endpoint="/api/admin/groups" submit="Add group" fields={[
             { name: "group_code", label: "Code", hint: "For example G1" },
             { name: "name", label: "Name" },
             { name: "academic_year", label: "Academic year", defaultValue: "2026/27" },
           ]} />
-          <p className="text-sm text-ink-soft">{configuredGroups.map((group) => groupLabel(group)).join(", ") || "No groups yet."}</p>
-          <p className="text-xs text-ink-soft">Section numbers are assigned independently in student enrollment. Legacy entries named “Section …” are not treated as groups.</p>
+          <ul className="space-y-2 text-sm">
+            {allConfiguredGroups.map((group) => <li key={group.id} className="flex items-center justify-between gap-3 rounded-md border border-line p-2">
+              <span className={group.is_active ? "text-ink" : "text-ink-soft"}>{groupLabel(group)}{!group.is_active && " · Inactive"}</span>
+              <AcademicResourceAction resource="groups" id={group.id} label={groupLabel(group)} active={group.is_active} />
+            </li>)}
+            {!allConfiguredGroups.length && <li className="text-ink-soft">No groups yet.</li>}
+          </ul>
+          {legacySectionGroups.length > 0 && <div className="space-y-2 border-t border-line pt-3">
+            <p className="text-xs font-semibold text-ink-soft">Legacy section-labelled group records (not selectable as groups)</p>
+            {legacySectionGroups.map((group) => <div key={group.id} className="flex items-center justify-between gap-3 rounded-md border border-line p-2 text-sm">
+              <span className="text-ink-soft">{group.group_code} · {group.name}{!group.is_active && " · Inactive"}</span>
+              <AcademicResourceAction resource="groups" id={group.id} label={group.group_code} active={group.is_active} />
+            </div>)}
+          </div>}
+          <p className="text-xs text-ink-soft">Legacy entries named “Section …” are not treated as groups.</p>
         </Card>
 
-        <Card title="Student sections" note="Sections are managed independently from groups. Assign a section to students separately in the enrollment form; every subject can use Sections 1–6.">
-          <p className="text-sm text-ink-soft">{opt.sections.map((section) => section.label).join(", ")}</p>
+        <Card title="Student sections" note="Sections are managed independently from groups. Removing a section that is already assigned will deactivate it and preserve existing enrollment and attendance history.">
+          <ApiForm endpoint="/api/admin/sections" submit="Add / restore section" fields={[
+            { name: "section_number", label: "Section number", type: "select", valueFormat: "number", options: Array.from({ length: 6 }, (_, index) => ({ value: String(index + 1), label: `Section ${index + 1}` })) },
+            { name: "name", label: "Display name", optional: true, defaultValue: "Section" },
+          ]} />
+          <ul className="space-y-2 text-sm">
+            {configuredSections.map((section) => <li key={section.id} className="flex items-center justify-between gap-3 rounded-md border border-line p-2">
+              <span className={section.is_active ? "text-ink" : "text-ink-soft"}>{section.name && section.name !== "Section" ? section.name : `Section ${section.section_number}`}{!section.is_active && " · Inactive"}</span>
+              <AcademicResourceAction resource="sections" id={section.id} label={section.name && section.name !== "Section" ? section.name : `Section ${section.section_number}`} active={section.is_active} />
+            </li>)}
+            {!configuredSections.length && <li className="text-ink-soft">No sections configured.</li>}
+          </ul>
         </Card>
 
-        <Card title="Lecture halls" note="Coordinates stay on the server and are never sent to student phones. Measure real GPS accuracy in each hall before choosing a radius.">
+        <Card title="Lecture halls" note="Coordinates stay on the server and are never sent to student phones. A hall with existing timetable or attendance history is deactivated instead of physically deleted.">
           <ApiForm endpoint="/api/admin/halls" submit="Add hall" fields={[
             { name: "name", label: "Name" },
             { name: "latitude", label: "Latitude", type: "number", step: "any" },
@@ -109,8 +139,11 @@ export default async function Academics() {
             { name: "allowed_radius_meters", label: "Allowed radius (m)", type: "number", defaultValue: 75 },
             { name: "max_gps_accuracy_meters", label: "Max GPS accuracy (m)", type: "number", defaultValue: 100 },
           ]} />
-          <ul className="text-sm text-ink-soft">
-            {(halls ?? []).map((hall) => <li key={hall.id}>{hall.name} · {hall.allowed_radius_meters} m radius, accuracy ≤ {hall.max_gps_accuracy_meters} m</li>)}
+          <ul className="space-y-2 text-sm">
+            {(halls ?? []).map((hall) => <li key={hall.id} className="flex items-center justify-between gap-3 rounded-md border border-line p-2">
+              <span className={hall.is_active ? "text-ink" : "text-ink-soft"}>{hall.name} · {hall.allowed_radius_meters} m radius, accuracy ≤ {hall.max_gps_accuracy_meters} m{!hall.is_active && " · Inactive"}</span>
+              <AcademicResourceAction resource="halls" id={hall.id} label={hall.name} active={hall.is_active} />
+            </li>)}
           </ul>
         </Card>
 
