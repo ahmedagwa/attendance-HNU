@@ -11,7 +11,12 @@ import { logError } from "@/lib/log";
 const userSchema = z.strictObject({
   email, fullName: personName, universityId, role: z.enum(["student", "lecturer", "admin"]), password: z.string().max(200),
 }).superRefine((u, ctx) => {
-  const issues = passwordIssues(u.password, { email: u.email, universityId: u.universityId });
+  // Student accounts may use a predictable initial password during testing.
+  // Keep identifier-based password rejection for staff accounts.
+  const issues = passwordIssues(
+    u.password,
+    u.role === "student" ? {} : { email: u.email, universityId: u.universityId },
+  );
   if (issues.length) ctx.addIssue({ code: "custom", path: ["password"], message: `Password ${issues.join("; ")}` });
 });
 

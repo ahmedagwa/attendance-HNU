@@ -75,7 +75,7 @@ export function BulkUsers() {
         />
       </label>
       <p className="text-xs text-ink-soft">
-        Use five columns: email, full name, university ID, role, and password. Roles are student, lecturer, or admin. Passwords must be at least 12 characters, no more than 72 UTF-8 bytes, and must not contain the email name or university ID, a common password, or an obvious sequence. Quoted names may contain commas.
+        Use five columns: email, full name, university ID, role, and password. Roles are student, lecturer, or admin. Passwords must be at least 10 characters and no more than 72 UTF-8 bytes. Common passwords and obvious sequences are rejected. For student testing accounts only, the initial password may contain the student's university ID or email name; replace it before real use. Staff passwords must not contain those identifiers. Quoted names may contain commas.
       </p>
       <button className="btn btn-primary" onClick={submit} disabled={busy || !text.trim()}>
         {busy ? "Creating…" : "Create accounts"}

@@ -62,7 +62,7 @@ function longestRun(v: string): number {
 export function passwordIssues(pw: string, ctx: { email?: string; universityId?: string; fullName?: string } = {}): string[] {
   const issues: string[] = [];
   const lower = pw.toLowerCase();
-  if (pw.length < 12) issues.push("must be at least 12 characters");
+  if (pw.length < 10) issues.push("must be at least 10 characters");
   if (new TextEncoder().encode(pw).length > 72) issues.push("must be at most 72 bytes");
   if (/^(.)\1+$/.test(pw)) issues.push("must not repeat one character");
   if (longestRun(lower) >= 6) issues.push("must not contain a long sequence (like 123456 or abcdef)");
