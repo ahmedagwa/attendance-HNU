@@ -7,7 +7,7 @@ export const metadata = { title: "Start session" };
 export const dynamic = "force-dynamic";
 
 type GroupOption = { id: string; label: string };
-type SectionOption = { number: number; groupId: string; label: string };
+type SectionOption = { number: number; label: string };
 type LogicalSessionOption = { id: string; number: number };
 
 export default async function NewSession() {
@@ -41,11 +41,10 @@ export default async function NewSession() {
     }
     if (enrollment.section_number != null) {
       const sectionList = (sections[enrollment.subject_id] ??= []);
-      if (!sectionList.some((section) => section.number === enrollment.section_number && section.groupId === enrollment.group.id)) {
+      if (!sectionList.some((section) => section.number === enrollment.section_number)) {
         sectionList.push({
           number: enrollment.section_number,
-          groupId: enrollment.group.id,
-          label: `Section ${enrollment.section_number} · ${enrollment.group.group_code}`,
+          label: `Section ${enrollment.section_number}`,
         });
       }
     }
@@ -85,7 +84,7 @@ export default async function NewSession() {
     <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-bold">Start a session</h1>
       <p className="text-sm text-ink-soft">
-        Professors take attendance for one whole group. Teaching assistants take attendance for one section. You can continue the same numbered session for other cohorts on different days; all of its meetings share one Excel column.
+        Professors can include one or more whole groups. Teaching assistants can include one or more sections. Each meeting uses one shared QR code, and meetings for the same numbered session share one Excel column.
       </p>
       <PendingWorkbookFinalizations items={pendingFinalizations} />
       <NewSessionForm

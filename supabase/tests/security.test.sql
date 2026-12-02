@@ -24,8 +24,12 @@ select pg_temp.assert(not exists (select 1 from pg_proc p join pg_namespace n on
 
 select pg_temp.assert((select coalesce(array_agg(p.proname::text order by p.proname), '{}') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.prokind = 'f' and has_function_privilege('authenticated', p.oid, 'EXECUTE'))
-  = array['app_role','enrolled_in','is_admin','lecturer_teaches_student','manages_session','sees_group','student_in_session','teaches_subject'],
+  = array['app_role','enrolled_in','is_admin','lecturer_teaches_student','manages_session','sees_group','student_in_session','student_matches_session_group','student_matches_session_section','teaches_subject'],
   'authenticated can execute ONLY the read-only RLS predicate functions (no commit/claim/assign/lock/create functions)');
+
+select pg_temp.assert(not has_function_privilege('authenticated', 'public.create_lecture_meeting_multi(uuid,uuid[],smallint[],uuid,uuid,integer,integer,text,uuid,boolean)', 'EXECUTE')
+    and has_function_privilege('service_role', 'public.create_lecture_meeting_multi(uuid,uuid[],smallint[],uuid,uuid,integer,integer,text,uuid,boolean)', 'EXECUTE'),
+  'multi-cohort meeting creation is service-role only');
 
 select pg_temp.assert(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef
     and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')),

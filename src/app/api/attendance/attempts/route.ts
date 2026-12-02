@@ -63,11 +63,17 @@ export const POST = route(async (req) => {
   if (session.status !== "active") throw new ApiError(409, "session_not_active", "Attendance is not open for this session.");
 
   // Eligibility is defined by the explicit session_groups set, not the legacy group_id mirror.
-  const { data: selectedGroups } = await db.from("session_groups").select("group_id").eq("session_id", session.id);
-  const groupIds = (selectedGroups ?? []).map((row) => row.group_id);
+  const [{ data: selectedGroups, error: groupsError }, { data: selectedSections, error: sectionsError }] = await Promise.all([
+    db.from("session_groups").select("group_id").eq("session_id", session.id),
+    db.from("session_sections").select("section_number").eq("session_id", session.id),
+  ]);
+  if (groupsError || sectionsError) throw new ApiError(503, "attendance_unavailable", "Your session eligibility could not be checked. Try again.");
+  const groupIds = [...new Set((selectedGroups ?? []).map((row) => row.group_id))];
+  const sectionNumbers = [...new Set((selectedSections ?? []).map((row) => Number(row.section_number)))];
+  if (!sectionNumbers.length && session.section_number != null) sectionNumbers.push(Number(session.section_number));
   let eligibilityQuery = db.from("enrollments").select("student_id", { head: true, count: "exact" })
     .eq("subject_id", session.subject_id).eq("student_id", actor.id).in("group_id", groupIds);
-  if (session.section_number != null) eligibilityQuery = eligibilityQuery.eq("section_number", session.section_number);
+  if (sectionNumbers.length) eligibilityQuery = eligibilityQuery.in("section_number", sectionNumbers);
   const { count: eligible, error: eligibilityError } = groupIds.length
     ? await eligibilityQuery
     : { count: 0, error: null };

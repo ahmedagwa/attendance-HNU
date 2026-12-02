@@ -10,14 +10,15 @@ export type RosterRow = {
 };
 
 /** Every enrolled student in any selected session group, with their attendance state. */
-export async function loadRoster(session: Pick<SessionRow, "id" | "subject_id" | "groupIds" | "section_number">): Promise<RosterRow[]> {
+export async function loadRoster(session: Pick<SessionRow, "id" | "subject_id" | "groupIds" | "section_number" | "sectionNumbers">): Promise<RosterRow[]> {
   const db = adminClient();
   if (!session.groupIds.length) return [];
   let enrollmentQuery = db.from("enrollments")
     .select("student_id, section_number, group:student_groups(group_code), student:profiles(university_id, full_name)")
     .eq("subject_id", session.subject_id)
     .in("group_id", session.groupIds);
-  if (session.section_number != null) enrollmentQuery = enrollmentQuery.eq("section_number", session.section_number);
+  const sectionNumbers = session.sectionNumbers.length ? session.sectionNumbers : session.section_number == null ? [] : [session.section_number];
+  if (sectionNumbers.length) enrollmentQuery = enrollmentQuery.in("section_number", sectionNumbers);
   const [{ data: enrolled, error: enrollmentError }, { data: records, error: attendanceError }] = await Promise.all([
     enrollmentQuery,
     db.from("attendance_records").select("student_id, status, source, checked_in_at, manual_reason").eq("session_id", session.id),

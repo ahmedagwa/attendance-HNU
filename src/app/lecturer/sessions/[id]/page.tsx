@@ -20,7 +20,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       subjectId={session.subject_id}
       subject={`${session.subject.name} (${session.subject.code})`}
       groups={session.groups.map((group) => group.groupCode)}
-      sectionNumber={session.section_number}
+      sectionNumbers={session.sectionNumbers}
       isSessionStarter={isSessionStarter}
       hasRosterWorkbook={Boolean(workbook)}
     />

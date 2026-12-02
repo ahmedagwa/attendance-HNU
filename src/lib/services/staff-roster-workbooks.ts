@@ -140,11 +140,17 @@ export async function applySessionToStaffWorkbook(sessionId: string): Promise<Sy
       if (!groupIds.length && session.group_id) groupIds = [session.group_id];
       if (!groupIds.length) throw new Error("No student group is attached to this meeting.");
 
+      const { data: sectionRows, error: sectionError } = await db.from("session_sections")
+        .select("section_number").eq("session_id", session.id);
+      if (sectionError) throw new Error(`Could not load meeting sections: ${sectionError.message}`);
+      const sectionNumbers = [...new Set((sectionRows ?? []).map((row) => Number(row.section_number)))];
+      if (!sectionNumbers.length && session.section_number != null) sectionNumbers.push(Number(session.section_number));
       const roster = await loadRoster({
         id: session.id,
         subject_id: session.subject_id,
         groupIds,
         section_number: session.section_number,
+        sectionNumbers,
       });
       const attendanceById = new Map<string, string>();
       for (const row of roster) {

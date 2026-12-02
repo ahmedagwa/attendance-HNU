@@ -70,12 +70,27 @@ export async function getStudentDashboard(actor: Actor) {
   const { data: sessionGroupRows } = activeIds.length
     ? await db.from("session_groups").select("session_id, group_id, group:student_groups(group_code)").in("session_id", activeIds)
     : { data: [] as Array<{ session_id: string; group_id: string; group: unknown }> };
+  const { data: activeSectionRows, error: activeSectionError } = activeIds.length
+    ? await db.from("session_sections").select("session_id, section_number").in("session_id", activeIds)
+    : { data: [] as Array<{ session_id: string; section_number: number }>, error: null };
+  if (activeSectionError) throw new Error(`Could not load active session sections: ${activeSectionError.message}`);
+  const activeSectionsBySession = new Map<string, Set<number>>();
+  for (const row of activeSectionRows ?? []) {
+    const set = activeSectionsBySession.get(row.session_id) ?? new Set<number>();
+    set.add(Number(row.section_number));
+    activeSectionsBySession.set(row.session_id, set);
+  }
+  const activeIncludesStudentSection = (session: Record<string, unknown>) => {
+    const selected = activeSectionsBySession.get(session.id as string);
+    const studentSection = Number(sectionOf.get(session.subject_id as string));
+    if (selected?.size) return selected.has(studentSection);
+    return session.section_number == null || Number(session.section_number) === studentSection;
+  };
   const groupBySession = new Map<string, string>();
   const eligibleSessionIds = new Set<string>();
   for (const row of (sessionGroupRows ?? []) as unknown as Array<{ session_id: string; group_id: string; group: { group_code: string } }>) {
     const session = activeSessions.find((item) => item.id === row.session_id);
-    if (session && groupOf.get(session.subject_id as string) === row.group_id
-      && (session.section_number == null || Number(session.section_number) === Number(sectionOf.get(session.subject_id as string)))) {
+    if (session && groupOf.get(session.subject_id as string) === row.group_id && activeIncludesStudentSection(session)) {
       eligibleSessionIds.add(row.session_id);
       groupBySession.set(row.session_id, row.group.group_code);
     }
@@ -83,7 +98,7 @@ export async function getStudentDashboard(actor: Actor) {
   // Backwards compatibility for a legacy one-group session if its session_groups row is absent.
   for (const session of activeSessions) {
     if (!eligibleSessionIds.has(session.id as string) && session.group_id && groupOf.get(session.subject_id as string) === session.group_id
-      && (session.section_number == null || Number(session.section_number) === Number(sectionOf.get(session.subject_id as string)))) {
+      && activeIncludesStudentSection(session)) {
       eligibleSessionIds.add(session.id as string);
     }
   }
@@ -98,7 +113,7 @@ export async function getStudentDashboard(actor: Actor) {
     subjectName: (row.subject as { name: string }).name,
     hallName: (row.hall as { name: string }).name,
     groupCode: groupBySession.get(row.id as string) ?? "",
-    sectionNumber: (row.section_number as number | null) ?? null,
+    sectionNumber: sectionOf.get(row.subject_id as string) == null ? null : Number(sectionOf.get(row.subject_id as string)),
     startedAt: row.started_at as string,
     checkedIn: (recordOf.get(row.id as string) ?? null) as OpenSession["checkedIn"],
   }));
@@ -138,13 +153,26 @@ export async function getStudentDashboard(actor: Actor) {
     if (session.group_id) set.add(session.group_id);
     groupIdsBySession.set(session.id, set);
   }
+  const { data: closedSectionRows, error: closedSectionError } = closedIds.length
+    ? await db.from("session_sections").select("session_id, section_number").in("session_id", closedIds)
+    : { data: [] as Array<{ session_id: string; section_number: number }>, error: null };
+  if (closedSectionError) throw new Error(`Could not load sections for staff attendance sessions: ${closedSectionError.message}`);
+  const closedSectionsBySession = new Map<string, Set<number>>();
+  for (const row of closedSectionRows ?? []) {
+    const set = closedSectionsBySession.get(row.session_id) ?? new Set<number>();
+    set.add(Number(row.section_number));
+    closedSectionsBySession.set(row.session_id, set);
+  }
 
   const eligibleBySession = new Map<string, string>();
   const staffStats = new Map<string, { held: number; attended: number }>();
   for (const session of closedRows) {
     const studentGroup = groupOf.get(session.subject_id);
     if (!session.started_by || !studentGroup || !groupIdsBySession.get(session.id)?.has(studentGroup)) continue;
-    if (session.section_number != null && Number(session.section_number) !== Number(sectionOf.get(session.subject_id))) continue;
+    const selectedSections = closedSectionsBySession.get(session.id);
+    if (selectedSections?.size) {
+      if (!selectedSections.has(Number(sectionOf.get(session.subject_id)))) continue;
+    } else if (session.section_number != null && Number(session.section_number) !== Number(sectionOf.get(session.subject_id))) continue;
     const key = `${session.subject_id}:${session.started_by}`;
     const stats = staffStats.get(key) ?? { held: 0, attended: 0 };
     stats.held += 1;

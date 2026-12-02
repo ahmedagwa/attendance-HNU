@@ -10,7 +10,7 @@ const Tile = ({ label, value, tone = "" }: { label: string; value: number | stri
   <div className="panel p-4"><p className={`font-display text-3xl font-bold tabular-nums ${tone}`}>{value}</p><p className="text-sm text-ink-soft">{label}</p></div>
 );
 
-export function ControlRoom({ sessionId, subjectId, subject, groups, sectionNumber, isSessionStarter, hasRosterWorkbook }: { sessionId: string; subjectId: string; subject: string; groups: string[]; sectionNumber: number | null; isSessionStarter: boolean; hasRosterWorkbook: boolean }) {
+export function ControlRoom({ sessionId, subjectId, subject, groups, sectionNumbers, isSessionStarter, hasRosterWorkbook }: { sessionId: string; subjectId: string; subject: string; groups: string[]; sectionNumbers: number[]; isSessionStarter: boolean; hasRosterWorkbook: boolean }) {
   const { data, refresh, realtime } = useSessionLive(sessionId);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [editing, setEditing] = useState<RosterRow | null>(null);
@@ -86,7 +86,7 @@ export function ControlRoom({ sessionId, subjectId, subject, groups, sectionNumb
         <div>
           <p className="text-sm text-ink-soft">{closed ? "Closed" : session.status === "paused" ? "Paused" : "In progress"} · {realtime === "live" ? "live updates on" : "refreshing every 10 s"}</p>
           <h1 className="text-2xl font-bold">{subject}</h1>
-          <p className="mt-1 text-sm text-ink-soft">{groups.length === 1 ? `Group: ${groups[0]}` : `Groups: ${groups.join(", ") || "No groups"}`}{sectionNumber != null ? ` · Section ${sectionNumber}` : " · All sections in the selected group(s)"}</p>
+          <p className="mt-1 text-sm text-ink-soft">{groups.length === 1 ? `Group: ${groups[0]}` : `Groups: ${groups.join(", ") || "No groups"}`}{sectionNumbers.length ? ` · Section${sectionNumbers.length === 1 ? "" : "s"} ${sectionNumbers.join(", ")}` : " · All sections in the selected group(s)"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {!closed && <Link href={`/lecturer/sessions/${sessionId}/projector`} className="btn btn-primary">Open projector</Link>}

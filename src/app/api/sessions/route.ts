@@ -12,15 +12,17 @@ import { broadcastToSession } from "@/lib/realtime";
 
 const schema = z.strictObject({
   subjectId: guid,
-  groupId: guid,
-  sectionNumber: z.number().int().min(1).max(6).nullable(),
+  groupIds: z.array(guid).max(20),
+  sectionNumbers: z.array(z.number().int().min(1).max(6)).max(6),
   hallId: guid,
   lateThresholdMinutes: z.number().int().min(0).max(180).default(15),
   teachingSessionId: guid.nullable(),
   startNewTeachingSession: z.boolean(),
 }).refine((value) => value.startNewTeachingSession ? value.teachingSessionId === null : value.teachingSessionId !== null, {
   message: "Choose either a new numbered session or an existing numbered session to continue.",
-});
+}).refine((value) => new Set(value.groupIds).size === value.groupIds.length, "Groups must be unique")
+  .refine((value) => new Set(value.sectionNumbers).size === value.sectionNumbers.length, "Sections must be unique")
+  .refine((value) => (value.groupIds.length > 0) !== (value.sectionNumbers.length > 0), "Select groups for professors or sections for teaching assistants, not both.");
 
 export const POST = route(async (req) => {
   const actor = await requireActor("lecturer");
@@ -28,10 +30,10 @@ export const POST = route(async (req) => {
   const body = await readBody(req, schema);
   const db = adminClient();
   const secret = generateSessionSecret();
-  const { data, error } = await db.rpc("create_lecture_meeting", {
+  const { data, error } = await db.rpc("create_lecture_meeting_multi", {
     p_subject_id: body.subjectId,
-    p_group_id: body.groupId,
-    p_section_number: body.sectionNumber,
+    p_group_ids: body.groupIds,
+    p_section_numbers: body.sectionNumbers,
     p_hall_id: body.hallId,
     p_started_by: actor.id,
     p_late_threshold_minutes: body.lateThresholdMinutes,
@@ -53,7 +55,7 @@ export const POST = route(async (req) => {
     closed_teaching_session_ids?: string[]; closed_session_ids?: string[]; outcome?: string;
   };
   if (row.outcome === "session_already_open") {
-    throw new ApiError(409, "session_already_open", "An active meeting already covers this group/section. Close it or choose a different cohort.");
+    throw new ApiError(409, "session_already_open", "An active meeting already overlaps one or more selected students. Close it or choose different cohorts.");
   }
   if (row.outcome !== "created" || !row.session_id || !row.teaching_session_id) {
     throw new ApiError(422, "session_create_failed", "Could not create the lecture meeting.");

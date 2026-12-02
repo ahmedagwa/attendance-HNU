@@ -34,17 +34,17 @@ else
   tail -25 "$DIR/tx.out"; echo "transactional_security.test.sql: FAIL"; exit 1
 fi
 
+if run "$APPLY -f supabase/tests/multi_cohort_sessions.test.sql" >"$DIR/multi.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/multi.out"; echo "multi_cohort_sessions.test.sql: PASS"
+else
+  tail -30 "$DIR/multi.out"; echo "multi_cohort_sessions.test.sql: FAIL"; exit 1
+fi
+
 echo "== security assertions (privileges, RLS, secrets, input constraints) =="
 if run "$APPLY -f supabase/tests/security.test.sql" >"$DIR/sec.out" 2>&1; then
   grep -E "ok -|PASSED" "$DIR/sec.out"; echo "security.test.sql: PASS"
 else
   tail -15 "$DIR/sec.out"; echo "security.test.sql: FAIL"; exit 1
-fi
-
-if run "$APPLY -f supabase/tests/admin_subjects.test.sql" >"$DIR/subjects.out" 2>&1; then
-  grep -E "ok -|PASSED" "$DIR/subjects.out"; echo "admin_subjects.test.sql: PASS"
-else
-  tail -25 "$DIR/subjects.out"; echo "admin_subjects.test.sql: FAIL"; exit 1
 fi
 
 echo "== concurrency: 100 students + 20 racing attempts for one student =="

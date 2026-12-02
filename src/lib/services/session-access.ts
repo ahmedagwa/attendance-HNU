@@ -8,7 +8,7 @@ import type { Actor } from "../auth";
 
 export type SessionGroup = { id: string; groupCode: string; name: string };
 export type SessionRow = {
-  id: string; subject_id: string; group_id: string | null; section_number: number | null; teaching_session_id: string | null; groupIds: string[]; groups: SessionGroup[];
+  id: string; subject_id: string; group_id: string | null; section_number: number | null; sectionNumbers: number[]; teaching_session_id: string | null; groupIds: string[]; groups: SessionGroup[];
   hall_id: string; started_by: string | null;
   status: "active" | "paused" | "closed"; started_at: string; ended_at: string | null;
   late_threshold_minutes: number; qr_period_seconds: number; qr_secret_enc: string;
@@ -38,12 +38,17 @@ export async function requireSessionManager(actor: Actor, sessionId: string): Pr
     .select("group_id, group:student_groups(group_code, name)")
     .eq("session_id", s.id);
   if (groupsError) throw new ApiError(503, "session_unavailable", "The session groups could not be checked. Try again.");
+  const { data: sectionRows, error: sectionsError } = await db.from("session_sections")
+    .select("section_number").eq("session_id", s.id);
+  if (sectionsError) throw new ApiError(503, "session_unavailable", "The session sections could not be checked. Try again.");
   const groups = (groupRows ?? []).map((row) => {
     const group = row.group as unknown as { group_code: string; name: string };
     return { id: row.group_id, groupCode: group.group_code, name: group.name };
   });
 
-  return { ...(s as Omit<SessionRow, "groupIds" | "groups">), groupIds: groups.map((g) => g.id), groups } as SessionRow;
+  const sectionNumbers = [...new Set((sectionRows ?? []).map((row) => Number(row.section_number)))];
+  if (!sectionNumbers.length && s.section_number != null) sectionNumbers.push(Number(s.section_number));
+  return { ...(s as Omit<SessionRow, "groupIds" | "groups" | "sectionNumbers">), groupIds: groups.map((g) => g.id), groups, sectionNumbers } as SessionRow;
 }
 
 export const sessionSecret = (s: Pick<SessionRow, "qr_secret_enc">) =>

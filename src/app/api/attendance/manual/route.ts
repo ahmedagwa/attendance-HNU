@@ -25,7 +25,8 @@ export const POST = route(async (req) => {
 
   let enrollmentQuery = db.from("enrollments").select("student_id", { head: true, count: "exact" })
     .eq("subject_id", session.subject_id).eq("student_id", body.studentId).in("group_id", session.groupIds);
-  if (session.section_number != null) enrollmentQuery = enrollmentQuery.eq("section_number", session.section_number);
+  const sectionNumbers = session.sectionNumbers.length ? session.sectionNumbers : session.section_number == null ? [] : [session.section_number];
+  if (sectionNumbers.length) enrollmentQuery = enrollmentQuery.in("section_number", sectionNumbers);
   const enrollmentResult = session.groupIds.length ? await enrollmentQuery : { count: 0, error: null };
   if (enrollmentResult.error) throw new ApiError(503, "attendance_unavailable", "Enrollment could not be checked. Try again.");
   if (!enrollmentResult.count) throw new ApiError(422, "not_enrolled", "That student is not enrolled in this session.");
