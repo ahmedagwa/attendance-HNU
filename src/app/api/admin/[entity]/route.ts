@@ -15,16 +15,42 @@ export const POST = route<Ctx>(async (req, { params }) => {
   const db = adminClient();
 
   if (entity === "enrollments") {
-    const { subjectId, groupId, universityIds } = await readBody(req, enrollSchema);
-    const { data: students } = await db.from("profiles").select("id, university_id").eq("role", "student").in("university_id", universityIds);
-    const found = new Map((students ?? []).map((s) => [s.university_id, s.id]));
-    const rows = [...found.values()].map((student_id) => ({ subject_id: subjectId, student_id, group_id: groupId }));
-    if (rows.length) {
-      const { error } = await db.from("enrollments").upsert(rows, { onConflict: "subject_id,student_id" });
-      if (error) throw new ApiError(422, "enroll_failed", "Could not enrol students. Check the subject and group.");
+    const { subjectId, groupId, sectionNumber, universityIds } = await readBody(req, enrollSchema);
+    const { data: students, error: studentsError } = await db.from("profiles")
+      .select("id, university_id")
+      .eq("role", "student")
+      .in("university_id", universityIds);
+    if (studentsError) throw new Error(`Could not find students for enrollment: ${studentsError.message}`);
+
+    const found = new Map((students ?? []).map((student) => [student.university_id, student.id]));
+    const studentIds = [...new Set(found.values())];
+    let enrolled = 0;
+    if (studentIds.length) {
+      const { data, error } = await db.rpc("admin_update_subject_enrollments", {
+        p_subject_id: subjectId,
+        p_student_ids: studentIds,
+        p_group_id: groupId ?? null,
+        p_section_number: sectionNumber ?? null,
+        p_set_group: groupId != null,
+        p_set_section: sectionNumber != null,
+      });
+      if (error) {
+        const detail = error.code === "22023" || error.code === "P0002" || error.code === "P0001"
+          ? error.message
+          : "Could not update the subject enrollments. Try again.";
+        throw new ApiError(422, "enroll_failed", detail);
+      }
+      enrolled = Number(data ?? 0);
     }
-    await audit(actor.id, "enrollment.bulk", "subject", subjectId, { group_id: groupId, enrolled: rows.length });
-    return json({ enrolled: rows.length, unknown: universityIds.filter((u) => !found.has(u)) });
+
+    await audit(actor.id, "enrollment.bulk", "subject", subjectId, {
+      group_id: groupId ?? null,
+      section_number: sectionNumber ?? null,
+      group_updated: groupId != null,
+      section_updated: sectionNumber != null,
+      students_updated: enrolled,
+    });
+    return json({ enrolled, unknown: universityIds.filter((universityId) => !found.has(universityId)) });
   }
 
   if (!isEntity(entity)) throw new ApiError(404, "not_found");

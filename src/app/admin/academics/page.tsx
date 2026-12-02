@@ -136,11 +136,12 @@ export default async function Academics() {
           </div>
         </Card>
 
-        <Card title="Enrol students" note="Paste university IDs separated by commas, spaces or new lines.">
-          <ApiForm endpoint="/api/admin/enrollments" submit="Enrol students"
+        <Card title="Enrol students / update group and section" note="Paste university IDs separated by commas, spaces or new lines. Group No. and Section No. are independent: leave either field blank to preserve its current value. A Group is required when creating a brand-new subject enrollment.">
+          <ApiForm endpoint="/api/admin/enrollments" submit="Save enrollment assignments"
             fields={[
               { name: "subjectId", label: "Subject", type: "select", options: opt.subjects },
-              { name: "groupId", label: "Group", type: "select", options: opt.groups },
+              { name: "groupId", label: "Group (optional; required for new enrollment)", type: "select", optional: true, options: opt.groups },
+              { name: "sectionNumber", label: "Section No. (optional)", type: "number", optional: true, hint: "Enter 1–6 to update the section without changing the student's current group." },
               { name: "universityIds", label: "University IDs", type: "textarea", valueFormat: "string-list" },
             ]}
             successMessage="enrollment" />

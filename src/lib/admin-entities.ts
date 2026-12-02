@@ -38,6 +38,14 @@ export type EntityName = keyof typeof ENTITIES;
 export const isEntity = (v: string): v is EntityName => v in ENTITIES;
 
 export const enrollSchema = z.strictObject({
-  subjectId: guid, groupId: guid, universityIds: z.array(universityId).min(1).max(300),
+  subjectId: guid,
+  // Group and section are independent enrollment attributes. A blank field
+  // means "leave the existing value unchanged"; a new enrollment needs a group.
+  groupId: guid.nullable().optional(),
+  sectionNumber: z.number().int().min(1).max(6).nullable().optional(),
+  universityIds: z.array(universityId).min(1).max(300),
+}).refine((value) => Boolean(value.groupId || value.sectionNumber), {
+  message: "Choose a Group, a Section No., or both.",
+  path: ["groupId"],
 });
 export const unenrollSchema = z.strictObject({ subjectId: guid, studentId: guid });

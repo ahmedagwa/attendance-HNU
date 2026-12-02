@@ -153,16 +153,15 @@ export const POST = route(async (request) => {
       savedId = inserted.id;
     }
 
-    // Student ID is always the matching key. If both optional cohort columns
-    // are present, their values update the matched student's enrollment; when
-    // absent, existing group/section assignments are left untouched.
+    // Student ID is always the matching key. Group No. and Section No. are
+    // applied independently; fields absent from the workbook are preserved.
     const importResult = inspection.rosterAssignments.length
-      ? await db.rpc("commit_staff_roster_import", {
+      ? await db.rpc("commit_staff_roster_import_cohorts", {
           p_workbook_id: savedId,
           p_assignments: inspection.rosterAssignments.map((item) => ({
             universityId: item.universityId,
-            groupNumber: item.groupNumber,
-            sectionNumber: item.sectionNumber,
+            ...(item.groupNumber !== undefined ? { groupNumber: item.groupNumber } : {}),
+            ...(item.sectionNumber !== undefined ? { sectionNumber: item.sectionNumber } : {}),
           })),
         })
       : await db.rpc("commit_staff_roster_import_ids", {
@@ -170,7 +169,10 @@ export const POST = route(async (request) => {
           p_student_ids: inspection.studentIds,
         });
     const { data: importedCount, error: importError } = importResult;
-    if (importError || Number(importedCount) !== inspection.studentIds.length) {
+    const expectedImportCount = inspection.rosterAssignments.length
+      ? inspection.rosterAssignments.length
+      : inspection.studentIds.length;
+    if (importError || Number(importedCount) !== expectedImportCount) {
       if (existing) {
         const { error: rollbackError } = await db.from("staff_roster_workbooks").update({
           storage_path: existing.storage_path,
@@ -190,7 +192,7 @@ export const POST = route(async (request) => {
       }
       if (importError?.code === "22023" || importError?.code === "P0002") {
         if (inspection.rosterAssignments.length) {
-          throw new ApiError(422, "roster_cohort_import_failed", "The optional Group No. / Section No. values could not be applied. Check that each value is a valid configured group number or section number.");
+          throw new ApiError(422, "roster_cohort_import_failed", "The optional Group No. and/or Section No. values could not be applied. Check the values and the configured groups.");
         }
         throw new ApiError(422, "roster_student_import_failed", "The roster could not be imported. Check that every student ID belongs to exactly one student already enrolled in this subject and that the workbook contains the complete roster.");
       }

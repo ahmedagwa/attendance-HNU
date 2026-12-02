@@ -25,7 +25,7 @@ function getSuccessMessage(kind: SuccessMessage | undefined, result: Record<stri
       ? result.unknown.map((value) => String(value))
       : [];
     const enrolled = Number(result.enrolled ?? 0);
-    return `Enrolled ${enrolled}.${unknown.length ? ` Not found: ${unknown.join(", ")}` : ""}`;
+    return `Updated ${enrolled} student enrollment(s).${unknown.length ? ` Not found: ${unknown.join(", ")}` : ""}`;
   }
 
   if (kind === "device-recovery") {
