@@ -25,7 +25,7 @@ function getSuccessMessage(kind: SuccessMessage | undefined, result: Record<stri
       ? result.unknown.map((value) => String(value))
       : [];
     const enrolled = Number(result.enrolled ?? 0);
-    return `Updated ${enrolled} student enrollment(s).${unknown.length ? ` Not found: ${unknown.join(", ")}` : ""}`;
+    return `Updated ${enrolled} student enrollment(s). Any Group or Section field left blank was preserved.${unknown.length ? ` Not found: ${unknown.join(", ")}` : ""}`;
   }
 
   if (kind === "device-recovery") {
@@ -96,7 +96,12 @@ export function ApiForm({
         body: values,
       });
       setMsg({ ok: true, text: getSuccessMessage(successMessage, result) });
-      form.reset();
+      if (successMessage === "enrollment") {
+        const idsField = form.elements.namedItem("universityIds");
+        if (idsField instanceof HTMLTextAreaElement) idsField.value = "";
+      } else {
+        form.reset();
+      }
       router.refresh();
     } catch (err) {
       setMsg({

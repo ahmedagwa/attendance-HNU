@@ -19,61 +19,39 @@ export default async function NewSession() {
   if (assignmentsError) throw new Error(`Could not load your teaching assignments: ${assignmentsError.message}`);
   const roleBySubject = new Map((assignments ?? []).map((row) => [row.subject_id, row.assignment_role]));
   const subjectIds = [...roleBySubject.keys()];
-  const [{ data: subjects, error: subjectsError }, { data: halls, error: hallsError }, { data: enrollments, error: enrollmentsError }, { data: logicalRows, error: logicalError }] = await Promise.all([
+  const [{ data: subjects, error: subjectsError }, { data: halls, error: hallsError }, { data: groupRows, error: groupsError }, { data: logicalRows, error: logicalError }] = await Promise.all([
     subjectIds.length
       ? db.from("subjects").select("id, code, name").in("id", subjectIds).eq("is_active", true).order("code")
       : Promise.resolve({ data: [] as Array<{ id: string; code: string; name: string }>, error: null }),
     db.from("halls").select("id, name").eq("is_active", true).order("name"),
-    subjectIds.length
-      ? db.from("enrollments").select("subject_id, group_id, section_number").in("subject_id", subjectIds)
-      : Promise.resolve({ data: [] as Array<{ subject_id: string; group_id: string | null; section_number: number | null }>, error: null }),
+    db.from("student_groups").select("id, group_code, name").order("group_code"),
     subjectIds.length
       ? db.from("teaching_sessions").select("id, subject_id, session_number, opened_at").eq("staff_user_id", actor.id).eq("status", "open").order("session_number", { ascending: true })
       : Promise.resolve({ data: [] as Array<{ id: string; subject_id: string; session_number: number; opened_at: string }>, error: null }),
   ]);
-  for (const [resource, error] of [["subjects", subjectsError], ["halls", hallsError], ["enrollments", enrollmentsError], ["numbered sessions", logicalError]] as const) {
+  for (const [resource, error] of [["subjects", subjectsError], ["halls", hallsError], ["groups", groupsError], ["numbered sessions", logicalError]] as const) {
     if (error) throw new Error(`Could not load ${resource} for session creation: ${error.message}`);
   }
 
-  const enrolledGroupIds = [...new Set((enrollments ?? []).map((row) => row.group_id).filter((id): id is string => Boolean(id)))];
-  const { data: groupRows, error: groupsError } = enrolledGroupIds.length
-    ? await db.from("student_groups").select("id, group_code, name").in("id", enrolledGroupIds)
-    : { data: [] as Array<{ id: string; group_code: string; name: string }>, error: null };
-  if (groupsError) throw new Error(`Could not load enrolled student groups: ${groupsError.message}`);
-  const groupById = new Map((groupRows ?? []).map((group) => [group.id, group]));
-
+  // The group catalogue is independent of subject enrollment. Legacy rows
+  // named "Section N" were created in the old group form; don't present them
+  // as real groups because sections are selected independently below.
+  const isLegacySectionGroup = (group: { group_code: string; name: string }) =>
+    /^section(?:\s|$)/i.test(group.group_code.trim()) || /^section(?:\s|$)/i.test(group.name.trim());
+  const allGroups = (groupRows ?? []).filter((group) => !isLegacySectionGroup(group)).map((group) => {
+    const code = group.group_code.trim();
+    const name = group.name.trim();
+    return { id: group.id, label: !name || name === "." || name === code ? code : `${code} · ${name}` };
+  });
   const groups: Record<string, GroupOption[]> = {};
-  const sectionGroups: Record<string, Map<number, Set<string>>> = {};
-  for (const enrollment of enrollments ?? []) {
-    if (enrollment.group_id) {
-      const group = groupById.get(enrollment.group_id);
-      if (group) {
-        const groupList = (groups[enrollment.subject_id] ??= []);
-        if (!groupList.some((item) => item.id === group.id)) {
-          groupList.push({ id: group.id, label: `${group.group_code} · ${group.name}` });
-        }
-        if (enrollment.section_number != null) {
-          const bySection = (sectionGroups[enrollment.subject_id] ??= new Map());
-          const names = bySection.get(enrollment.section_number) ?? new Set<string>();
-          names.add(group.group_code);
-          bySection.set(enrollment.section_number, names);
-        }
-      }
-    }
-    if (enrollment.section_number != null) {
-      sectionGroups[enrollment.subject_id] ??= new Map();
-      sectionGroups[enrollment.subject_id].set(enrollment.section_number, sectionGroups[enrollment.subject_id].get(enrollment.section_number) ?? new Set<string>());
-    }
-  }
   const sections: Record<string, SectionOption[]> = {};
-  for (const [subjectId, bySection] of Object.entries(sectionGroups)) {
-    sections[subjectId] = [...bySection.entries()].map(([number, groupCodes]) => ({
-      number,
-      label: `Section ${number}${groupCodes.size ? ` · ${[...groupCodes].sort().join(", ")}` : ""}`,
+  for (const subjectId of subjectIds) {
+    groups[subjectId] = allGroups;
+    sections[subjectId] = Array.from({ length: 6 }, (_, index) => ({
+      number: index + 1,
+      label: `Section ${index + 1}`,
     }));
   }
-  for (const list of Object.values(groups)) list.sort((a, b) => a.label.localeCompare(b.label));
-  for (const list of Object.values(sections)) list.sort((a, b) => a.number - b.number);
 
   const subjectOptions = (subjects ?? []).map((subject) => ({
     ...subject,

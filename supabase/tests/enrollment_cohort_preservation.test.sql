@@ -82,6 +82,19 @@ begin
     ),
     'Group-only roster import preserves the existing Section No. and does not enforce group-section pairing'
   );
+
+  -- Repeating a section-only change must not alter the currently selected group.
+  v_count := public.admin_update_subject_enrollments(
+    v_subject_id, array[v_student_id], null, 4, false, true
+  );
+  perform pg_temp.assert_enrollment_cohort(
+    v_count = 1 and exists (
+      select 1 from public.enrollments e
+       where e.subject_id = v_subject_id and e.student_id = v_student_id
+         and e.group_id = '00000000-0000-0000-0000-00000000f001' and e.section_number = 4
+    ),
+    'section-only reassignment changes only section_number and keeps the enrollment row and group_id'
+  );
 end $$;
 
 select 'ENROLLMENT COHORT PRESERVATION TESTS PASSED' as result;

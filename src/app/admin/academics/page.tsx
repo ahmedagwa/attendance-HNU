@@ -57,8 +57,17 @@ export default async function Academics() {
     assignmentsBySubject.set(assignment.subject_id, list);
   }
 
+  const isLegacySectionGroup = (group: { group_code: string; name: string }) =>
+    /^section(?:\s|$)/i.test(group.group_code.trim()) || /^section(?:\s|$)/i.test(group.name.trim());
+  const configuredGroups = (groups ?? []).filter((group) => !isLegacySectionGroup(group));
+  const groupLabel = (group: { group_code: string; name: string }) => {
+    const code = group.group_code.trim();
+    const name = group.name.trim();
+    return !name || name === "." || name === code ? code : `${code} · ${name}`;
+  };
   const opt = {
-    groups: (groups ?? []).map((group) => ({ value: group.id, label: `${group.group_code} · ${group.name}` })),
+    groups: configuredGroups.map((group) => ({ value: group.id, label: groupLabel(group) })),
+    sections: Array.from({ length: 6 }, (_, index) => ({ value: String(index + 1), label: `Section ${index + 1}` })),
     halls: (halls ?? []).map((hall) => ({ value: hall.id, label: hall.name })),
     subjects: (subjects ?? []).map((subject) => ({ value: subject.id, label: `${subject.code} · ${subject.name}` })),
     lecturers: (lecturers ?? []).map((person) => ({ value: person.id, label: `${person.full_name} (${person.university_id})` })),
@@ -84,7 +93,12 @@ export default async function Academics() {
             { name: "name", label: "Name" },
             { name: "academic_year", label: "Academic year", defaultValue: "2026/27" },
           ]} />
-          <p className="text-sm text-ink-soft">{(groups ?? []).map((group) => group.group_code).join(", ") || "No groups yet."}</p>
+          <p className="text-sm text-ink-soft">{configuredGroups.map((group) => groupLabel(group)).join(", ") || "No groups yet."}</p>
+          <p className="text-xs text-ink-soft">Section numbers are assigned independently in student enrollment. Legacy entries named “Section …” are not treated as groups.</p>
+        </Card>
+
+        <Card title="Student sections" note="Sections are managed independently from groups. Assign a section to students separately in the enrollment form; every subject can use Sections 1–6.">
+          <p className="text-sm text-ink-soft">{opt.sections.map((section) => section.label).join(", ")}</p>
         </Card>
 
         <Card title="Lecture halls" note="Coordinates stay on the server and are never sent to student phones. Measure real GPS accuracy in each hall before choosing a radius.">
@@ -141,7 +155,7 @@ export default async function Academics() {
             fields={[
               { name: "subjectId", label: "Subject", type: "select", options: opt.subjects },
               { name: "groupId", label: "Group (optional; required for new enrollment)", type: "select", optional: true, options: opt.groups },
-              { name: "sectionNumber", label: "Section No. (optional)", type: "number", optional: true, hint: "Enter 1–6 to update the section without changing the student's current group." },
+              { name: "sectionNumber", label: "Section No. (optional)", type: "select", optional: true, valueFormat: "number", options: opt.sections },
               { name: "universityIds", label: "University IDs", type: "textarea", valueFormat: "string-list" },
             ]}
             successMessage="enrollment" />
