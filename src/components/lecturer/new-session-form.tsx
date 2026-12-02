@@ -70,7 +70,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
       router.push(`/lecturer/sessions/${id}/projector${workbookFinalizationPending ? "?workbook=pending" : ""}`);
     } catch (err) {
       if (err instanceof ApiFailure && err.code === "session_already_open") {
-        setError("An active meeting already overlaps one or more selected students. Close that meeting first, or select different cohorts.");
+        setError("You already have an active meeting for your account in this subject. Close it before continuing, or start a new numbered session to close the previous meeting.");
       } else {
         setError(err instanceof ApiFailure ? err.message : "Could not start the meeting.");
       }

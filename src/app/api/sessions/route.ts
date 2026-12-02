@@ -55,7 +55,7 @@ export const POST = route(async (req) => {
     closed_teaching_session_ids?: string[]; closed_session_ids?: string[]; outcome?: string;
   };
   if (row.outcome === "session_already_open") {
-    throw new ApiError(409, "session_already_open", "An active meeting already overlaps one or more selected students. Close it or choose different cohorts.");
+    throw new ApiError(409, "session_already_open", "You already have an active meeting for this staff account and subject. Close it before continuing a numbered session, or start a new numbered session to close the previous one.");
   }
   if (row.outcome !== "created" || !row.session_id || !row.teaching_session_id) {
     throw new ApiError(422, "session_create_failed", "Could not create the lecture meeting.");
