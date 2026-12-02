@@ -381,10 +381,6 @@ export function inspectXlsxWorkbook(input: Buffer, forcedIdHeader?: string): Xls
       if (![1, 2].includes(groupNumber) || sectionNumber < 1 || sectionNumber > 6) {
         throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} must have Group No. 1 or 2 and Section No. 1 through 6.`);
       }
-      const expectedGroup = sectionNumber <= 3 ? 1 : 2;
-      if (groupNumber !== expectedGroup) {
-        throw new XlsxInputError(`Excel row ${row.number}: student ${universityId} is assigned to Group ${groupNumber}, but Section ${sectionNumber} belongs to Group ${expectedGroup}. Correct the Group No. or Section No. in the roster.`);
-      }
       rosterAssignments.push({ universityId, groupNumber, sectionNumber, sourceRow: row.number });
     }
   }

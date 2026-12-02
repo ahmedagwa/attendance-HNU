@@ -30,12 +30,15 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
   const currentLogicalSessions = logicalSessions[subjectId] ?? [];
   const selectedLogicalId = sessionChoice[subjectId] ?? currentLogicalSessions.at(-1)?.id ?? "new";
   const startNew = selectedLogicalId === "new" || currentLogicalSessions.length === 0;
+  const selectedSectionValue = selectedSection[subjectId]
+    ?? (currentSections[0] ? `${currentSections[0].groupId}:${currentSections[0].number}` : "");
+  const selectedSectionOption = currentSections.find(
+    (section) => `${section.groupId}:${section.number}` === selectedSectionValue,
+  );
   const selectedGroupId = isTA
-    ? (currentSections.find((section) => String(section.number) === (selectedSection[subjectId] ?? String(currentSections[0]?.number ?? "")))?.groupId ?? "")
+    ? (selectedSectionOption?.groupId ?? "")
     : (selectedGroup[subjectId] ?? currentGroups[0]?.id ?? "");
-  const selectedSectionNumber = isTA
-    ? Number(selectedSection[subjectId] ?? currentSections[0]?.number ?? 0)
-    : null;
+  const selectedSectionNumber = isTA ? (selectedSectionOption?.number ?? null) : null;
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -80,8 +83,8 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
       <label className="block">
         <span className="mb-1 block text-sm font-semibold">{isTA ? "Section" : "Group"}</span>
         {isTA ? (
-          <select className="input" value={selectedSection[subjectId] ?? String(currentSections[0]?.number ?? "")} onChange={(event) => setSelectedSection((all) => ({ ...all, [subjectId]: event.target.value }))} required>
-            {currentSections.map((section) => <option key={`${section.groupId}-${section.number}`} value={section.number}>{section.label}</option>)}
+          <select className="input" value={selectedSectionValue} onChange={(event) => setSelectedSection((all) => ({ ...all, [subjectId]: event.target.value }))} required>
+            {currentSections.map((section) => <option key={`${section.groupId}-${section.number}`} value={`${section.groupId}:${section.number}`}>{section.label}</option>)}
           </select>
         ) : (
           <select className="input" value={selectedGroup[subjectId] ?? currentGroups[0]?.id ?? ""} onChange={(event) => setSelectedGroup((all) => ({ ...all, [subjectId]: event.target.value }))} required>
@@ -89,8 +92,8 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
           </select>
         )}
         {isTA
-          ? <p className="mt-1 text-xs text-ink-soft">The selected section is limited to its enrolled students. Sections 1–3 belong to Group 1; Sections 4–6 belong to Group 2.</p>
-          : <p className="mt-1 text-xs text-ink-soft">A professor's meeting includes every section belonging to the selected group.</p>}
+          ? <p className="mt-1 text-xs text-ink-soft">The selected section includes only students assigned to this group and section.</p>
+          : <p className="mt-1 text-xs text-ink-soft">A professor's meeting includes all students assigned to the selected group, regardless of section number.</p>}
       </label>
 
       <fieldset className="space-y-2">

@@ -38,6 +38,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
+      - name: Install PostgreSQL server tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql
       - run: npm run test:db                   # migrations + RLS + privileges + input constraints + 120-way race
 
   integration:
@@ -57,7 +59,7 @@ jobs:
           curl -fsSL -o p.tar.xz https://github.com/PostgREST/postgrest/releases/download/v12.2.12/postgrest-v12.2.12-linux-static-x86-64.tar.xz
           echo "5de4092f1719da3353c40bf96c8dec6913f2254a7cd0b61cc05f233153b557d5  p.tar.xz" | sha256sum -c -
           tar xf p.tar.xz && sudo mv postgrest /usr/local/bin/postgrest
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql libreoffice-calc
       - run: npm run test:integration
       - name: Install headless Chromium for browser security tests
         run: npx playwright install --with-deps chromium

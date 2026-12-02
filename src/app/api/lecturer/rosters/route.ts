@@ -190,7 +190,7 @@ export const POST = route(async (request) => {
       }
       if (importError?.code === "22023" || importError?.code === "P0002") {
         if (inspection.rosterAssignments.length) {
-          throw new ApiError(422, "roster_cohort_import_failed", "The optional Group No. / Section No. values could not be applied. Check the configured groups and the Group 1 / Sections 1–3, Group 2 / Sections 4–6 mapping.");
+          throw new ApiError(422, "roster_cohort_import_failed", "The optional Group No. / Section No. values could not be applied. Check that each value is a valid configured group number or section number.");
         }
         throw new ApiError(422, "roster_student_import_failed", "The roster could not be imported. Check that every student ID belongs to exactly one student already enrolled in this subject and that the workbook contains the complete roster.");
       }

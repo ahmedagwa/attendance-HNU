@@ -149,7 +149,7 @@ export default async function Academics() {
           <ApiForm endpoint="/api/admin/schedules" submit="Add class" fields={[
             { name: "subject_id", label: "Subject", type: "select", options: opt.subjects },
             { name: "group_id", label: "Group", type: "select", options: opt.groups },
-            { name: "section_number", label: "Section No. (optional)", type: "number", optional: true, hint: "Sections 1–3 belong to Group 1; Sections 4–6 belong to Group 2." },
+            { name: "section_number", label: "Section No. (optional)", type: "number", optional: true, hint: "Section number is used to filter the relevant teaching assistant meeting." },
             { name: "hall_id", label: "Hall", type: "select", options: opt.halls },
             { name: "weekday", label: "Day", type: "select", options: DAYS, valueFormat: "number" },
             { name: "start_time", label: "Starts", type: "time" },
