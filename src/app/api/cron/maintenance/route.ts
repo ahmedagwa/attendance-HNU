@@ -3,6 +3,8 @@ import { adminClient } from "@/lib/supabase/admin";
 import { serverEnv } from "@/lib/env";
 import { ApiError, json, route } from "@/lib/http";
 import { audit } from "@/lib/audit";
+import { logError } from "@/lib/log";
+import { processSubjectStorageCleanup } from "@/lib/services/subject-storage-cleanup";
 
 /** Daily job (Vercel Cron): purge raw GPS past the retention window and stale rate-limit rows. */
 export const GET = route(async (req) => {
@@ -20,6 +22,23 @@ export const GET = route(async (req) => {
   const { data: limits, error: limitErr } = await db.rpc("purge_rate_limits");
   // Fail loudly so Vercel marks the cron run as failed instead of silently skipping retention.
   if (gpsErr || limitErr) throw new Error("maintenance failed: " + (gpsErr ?? limitErr)?.message);
-  await audit(null, "maintenance.ran", "system", null, { gps_rows_purged: purged, rate_limit_rows_purged: limits, retention_days: days });
-  return json({ gpsRowsPurged: purged, rateLimitRowsPurged: limits });
+  let subjectStorageFilesRemoved = 0;
+  let subjectStorageFilesPending: number | null = 0;
+  try {
+    const cleanup = await processSubjectStorageCleanup(db, { limit: 100 });
+    subjectStorageFilesRemoved = cleanup.removed;
+    subjectStorageFilesPending = cleanup.pending;
+  } catch (cleanupError) {
+    subjectStorageFilesPending = null;
+    logError("maintenance.subject_storage_cleanup_failed", cleanupError);
+  }
+
+  await audit(null, "maintenance.ran", "system", null, {
+    gps_rows_purged: purged,
+    rate_limit_rows_purged: limits,
+    subject_storage_files_removed: subjectStorageFilesRemoved,
+    subject_storage_files_pending: subjectStorageFilesPending,
+    retention_days: days,
+  });
+  return json({ gpsRowsPurged: purged, rateLimitRowsPurged: limits, subjectStorageFilesRemoved, subjectStorageFilesPending });
 });

@@ -41,6 +41,12 @@ else
   tail -15 "$DIR/sec.out"; echo "security.test.sql: FAIL"; exit 1
 fi
 
+if run "$APPLY -f supabase/tests/admin_subjects.test.sql" >"$DIR/subjects.out" 2>&1; then
+  grep -E "ok -|PASSED" "$DIR/subjects.out"; echo "admin_subjects.test.sql: PASS"
+else
+  tail -25 "$DIR/subjects.out"; echo "admin_subjects.test.sql: FAIL"; exit 1
+fi
+
 echo "== concurrency: 100 students + 20 racing attempts for one student =="
 run "$PSQL -c 'create database att2' postgres"
 APPLY2="$PSQL -d att2"

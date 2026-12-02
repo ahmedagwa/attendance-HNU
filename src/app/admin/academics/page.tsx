@@ -1,6 +1,7 @@
 import { adminClient } from "@/lib/supabase/admin";
 import { logError } from "@/lib/log";
 import { ApiForm } from "@/components/admin/api-form";
+import { SubjectActions } from "@/components/admin/subject-actions";
 
 export const metadata = { title: "Academics" };
 export const dynamic = "force-dynamic";
@@ -111,6 +112,7 @@ export default async function Academics() {
               return <li key={subject.id} className="rounded-lg border border-line p-3">
                 <p className="font-semibold text-ink">{subject.code} · {subject.name} · {subject.attendance_required_percent}% required</p>
                 {team.length ? team.map((member) => <p key={member.userId}>{member.role === "professor" ? "Professor" : "Teaching assistant"}: {member.name} {member.universityId && `(${member.universityId})`}</p>) : <p>No teaching staff assigned yet.</p>}
+                <SubjectActions subjectId={subject.id} subjectCode={subject.code} subjectName={subject.name} />
               </li>;
             })}
           </ul>
