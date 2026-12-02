@@ -97,7 +97,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
               <input type="checkbox" className="size-5 accent-teal" checked={selectedSectionNumbers.includes(section.number)} onChange={(event) => toggleSection(section.number, event.target.checked)} />
               <span>{section.label}</span>
             </label>
-          )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No sections have enrolled students in this subject yet.</p>
+          )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No section assignments were found for this subject. Ask the administrator to assign Section No. values under Admin → Academics → Enrol students / update group and section.</p>
         ) : (
           currentGroups.length ? currentGroups.map((group) => (
             <label key={group.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3">
@@ -105,6 +105,11 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
               <span>{group.label}</span>
             </label>
           )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No groups have enrolled students in this subject yet.</p>
+        )}
+        {isTA && currentGroups.length > 0 && (
+          <p className="rounded-lg bg-chalk p-3 text-xs text-ink-soft">
+            Groups represented in this subject (reference only): {currentGroups.map((group) => group.label).join(", ")}. Teaching assistants select sections; group information is shown for reference and does not restrict the section selection.
+          </p>
         )}
         <p className="text-xs text-ink-soft">One QR code and one dashboard will cover every selected cohort. Student eligibility is matched using the stored group and section assignments.</p>
       </fieldset>
