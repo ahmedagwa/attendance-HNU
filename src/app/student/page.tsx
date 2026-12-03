@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 function Ledger({ s }: { s: SubjectAttendance }) {
   return (
-    <li className="py-3">
+    <li className="panel p-4">
       <div className="flex items-baseline justify-between gap-3">
         <p className="min-w-0 truncate font-semibold">{s.name} <span className="font-normal text-ink-soft">{s.code}</span></p>
         <p className={`shrink-0 font-display text-lg font-bold ${s.belowLimit ? "text-bad" : ""}`}>{s.percent}%</p>
@@ -107,7 +107,7 @@ export default async function StudentHome() {
       <section>
         <h2 className="mb-2 text-lg font-bold">Your attendance</h2>
         {d.subjects.length === 0 ? <p className="panel p-4 text-ink-soft">You aren&apos;t enrolled in any subjects yet. Ask your administrator.</p> : (
-          <ul className="panel divide-y divide-line px-4">{d.subjects.map((s) => <Ledger key={s.subjectId} s={s} />)}</ul>
+          <ul className="space-y-3">{d.subjects.map((s) => <Ledger key={s.subjectId} s={s} />)}</ul>
         )}
       </section>
     </div>

@@ -85,9 +85,6 @@ export default async function NewSession() {
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-bold">Start a session</h1>
-      <p className="text-sm text-ink-soft">
-        Professors can include one or more whole groups. Teaching assistants can include one or more sections. Each meeting uses one shared QR code, and meetings for the same numbered session share one Excel column.
-      </p>
       <PendingWorkbookFinalizations items={pendingFinalizations} />
       <NewSessionForm
         subjects={subjectOptions}

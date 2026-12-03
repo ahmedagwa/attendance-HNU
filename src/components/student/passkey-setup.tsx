@@ -200,7 +200,6 @@ export function PasskeySetup({ existing }: { universityId: string; fullName: str
       </section>
       <section className="panel space-y-3 p-4">
         <h2 className="font-bold">Device assignment</h2>
-        <p className="text-sm text-ink-soft">This browser or installed app is assigned to one student account automatically when you sign in. Signing out does not release it. On Android, always use the same Chrome/browser profile or installed PWA. On iPhone, choose either Safari or the Home Screen app and keep using that same one. Do not use private browsing, clear site data, reinstall the app or switch browser contexts without an administrator-approved reset.</p>
         <button className="btn btn-quiet w-full" onClick={linkDevice} disabled={busy !== null}>{busy === "device" ? "Checking…" : "Verify this device link"}</button>
       </section>
       {msg && <p role={msg.kind === "err" ? "alert" : "status"} className={`rounded-lg p-3 text-sm ${msg.kind === "ok" ? "bg-ok-bg text-ok" : "bg-bad-bg text-bad"}`}>{msg.text}</p>}

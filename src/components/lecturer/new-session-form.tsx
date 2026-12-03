@@ -106,12 +106,6 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
             </label>
           )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No groups are configured under Admin → Academics → Student groups.</p>
         )}
-        {isTA && currentGroups.length > 0 && (
-          <p className="rounded-lg bg-chalk p-3 text-xs text-ink-soft">
-            All configured groups (reference only): {currentGroups.map((group) => group.label).join(", ")}. Teaching assistants select sections independently; group assignments do not restrict section selection.
-          </p>
-        )}
-        <p className="text-xs text-ink-soft">One QR code and one dashboard will cover every selected cohort. Student eligibility is matched using the stored group and section assignments.</p>
       </fieldset>
 
       <fieldset className="space-y-2">
@@ -125,7 +119,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
         ))}
         <label className="flex min-h-11 items-start gap-3 rounded-lg border border-line px-3 py-2">
           <input type="radio" name="logical-session" className="mt-1 size-4 accent-teal" checked={startNew} onChange={() => setSessionChoice((all) => ({ ...all, [subjectId]: "new" }))} />
-          <span><span className="block font-semibold">Start a new numbered session</span><span className="block text-xs text-ink-soft">Closes the previous numbered session for this staff member and subject, then fills its remaining blank workbook cells with 0.</span></span>
+          <span className="block font-semibold">Start a new numbered session</span>
         </label>
       </fieldset>
 
