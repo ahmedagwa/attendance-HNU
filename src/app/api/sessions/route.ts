@@ -9,13 +9,14 @@ import { serverEnv } from "@/lib/env";
 import { encryptSecret, generateSessionSecret, parseMasterKey } from "@/lib/qr";
 import { applySessionToStaffWorkbook, finalizeTeachingSessionWorkbook } from "@/lib/services/staff-roster-workbooks";
 import { broadcastToSession } from "@/lib/realtime";
+import { closeExpiredSessions } from "@/lib/services/session-auto-close";
 
 const schema = z.strictObject({
   subjectId: guid,
   groupIds: z.array(guid).max(20),
   sectionNumbers: z.array(z.number().int().min(1).max(6)).max(6),
   hallId: guid,
-  lateThresholdMinutes: z.number().int().min(0).max(180).default(15),
+  closeAfterMinutes: z.number().int().min(1).max(180).default(10),
   teachingSessionId: guid.nullable(),
   startNewTeachingSession: z.boolean(),
 }).refine((value) => value.startNewTeachingSession ? value.teachingSessionId === null : value.teachingSessionId !== null, {
@@ -29,6 +30,7 @@ export const POST = route(async (req) => {
   await rateLimit(`session-create:${actor.id}`, 60, 15);
   const body = await readBody(req, schema);
   const db = adminClient();
+  await closeExpiredSessions({ staffUserId: actor.id, subjectIds: [body.subjectId] });
   const secret = generateSessionSecret();
   const { data, error } = await db.rpc("create_lecture_meeting_multi", {
     p_subject_id: body.subjectId,
@@ -36,7 +38,8 @@ export const POST = route(async (req) => {
     p_section_numbers: body.sectionNumbers,
     p_hall_id: body.hallId,
     p_started_by: actor.id,
-    p_late_threshold_minutes: body.lateThresholdMinutes,
+    // The RPC argument name remains unchanged for deployed signature compatibility.
+    p_late_threshold_minutes: body.closeAfterMinutes,
     p_qr_period_seconds: 10,
     p_qr_secret_enc: encryptSecret(secret, parseMasterKey(serverEnv().QR_MASTER_KEY)),
     p_teaching_session_id: body.teachingSessionId,

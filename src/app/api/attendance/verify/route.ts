@@ -12,6 +12,7 @@ import { installationId } from "@/lib/validation";
 import { broadcastToSession } from "@/lib/realtime";
 import { rp } from "@/lib/webauthn";
 import { claimDeviceInstallation } from "@/lib/device-installation";
+import { closeSessionIfExpired } from "@/lib/services/session-auto-close";
 
 const MAX_GEO_TRIES = 3;
 const schema = z.strictObject({
@@ -49,6 +50,7 @@ export const POST = route(async (req) => {
     .eq("id", attempt.session_id).maybeSingle();
   if (sessionError) throw new ApiError(503, "attendance_unavailable", "The session details could not be loaded. Try again.");
   if (!session || session.status !== "active") throw new ApiError(409, "session_not_active", "Attendance is no longer open for this session.");
+  if (await closeSessionIfExpired(session.id)) throw new ApiError(409, "session_not_active", "This session has reached its closing time.");
   const hall = session.hall as unknown as { name: string; latitude: number; longitude: number; allowed_radius_meters: number; max_gps_accuracy_meters: number };
   const subject = session.subject as unknown as { code: string; name: string };
 
@@ -159,7 +161,9 @@ export const POST = route(async (req) => {
     case "duplicate_student": throw new ApiError(409, "already_checked_in", "You are already checked in.");
     case "duplicate_installation":
       throw new ApiError(403, "device_conflict", "This device has already been used to check in another account.");
-    case "session_closed": throw new ApiError(409, "session_not_active", "Attendance is no longer open for this session.");
+    case "session_closed":
+      await closeSessionIfExpired(attempt.session_id);
+      throw new ApiError(409, "session_not_active", "Attendance is no longer open for this session.");
     case "not_eligible": throw new ApiError(403, "not_eligible", "You are not enrolled in a group included in this session.");
     default: throw new ApiError(400, "attempt_invalid", "This check-in expired. Scan the code on the screen again.");
   }

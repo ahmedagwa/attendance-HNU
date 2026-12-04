@@ -3,11 +3,13 @@ import { adminClient } from "@/lib/supabase/admin";
 import { json, route, type IdCtx } from "@/lib/http";
 import { requireSessionManager } from "@/lib/services/session-access";
 import { loadRoster } from "@/lib/services/roster";
+import { closeSessionIfExpired } from "@/lib/services/session-auto-close";
 
 /** Authoritative state for the projector and control room (initial load + reconciliation). */
 export const GET = route<IdCtx>(async (_req, { params }) => {
   const actor = await requireActor("lecturer", "admin");
   const session = await requireSessionManager(actor, (await params).id);
+  const autoClosed = await closeSessionIfExpired(session.id);
   const db = adminClient();
 
   const [{ data: summaryRows }, roster, { data: flags }, { data: challenge }] = await Promise.all([
@@ -33,7 +35,7 @@ export const GET = route<IdCtx>(async (_req, { params }) => {
 
   const recent = roster.filter((r) => r.checkedInAt).sort((a, b) => b.checkedInAt!.localeCompare(a.checkedInAt!)).slice(0, 25);
   return json({
-    session: { id: session.id, status: session.status, startedAt: session.started_at, subject: session.subject },
+    session: { id: session.id, status: autoClosed ? "closed" : session.status, startedAt: session.started_at, subject: session.subject },
     summary: Array.isArray(summaryRows) ? summaryRows[0] : summaryRows,
     roster, recent, flags: flags ?? [], spotCheck, serverTimeMs: Date.now(),
   });

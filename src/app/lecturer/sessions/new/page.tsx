@@ -2,6 +2,7 @@ import { requirePage } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
 import { NewSessionForm } from "@/components/lecturer/new-session-form";
 import { PendingWorkbookFinalizations } from "@/components/lecturer/pending-workbook-finalizations";
+import { closeExpiredSessions } from "@/lib/services/session-auto-close";
 
 export const metadata = { title: "Start session" };
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function NewSession() {
   if (assignmentsError) throw new Error(`Could not load your teaching assignments: ${assignmentsError.message}`);
   const roleBySubject = new Map((assignments ?? []).map((row) => [row.subject_id, row.assignment_role]));
   const subjectIds = [...roleBySubject.keys()];
+  await closeExpiredSessions({ staffUserId: actor.id, subjectIds });
   const [{ data: subjects, error: subjectsError }, { data: halls, error: hallsError }, { data: groupRows, error: groupsError }, { data: sectionRows, error: sectionsError }, { data: logicalRows, error: logicalError }] = await Promise.all([
     subjectIds.length
       ? db.from("subjects").select("id, code, name").in("id", subjectIds).eq("is_active", true).order("code")

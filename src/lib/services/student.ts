@@ -3,6 +3,7 @@ import { adminClient } from "../supabase/admin";
 import { serverEnv } from "../env";
 import { localParts } from "../time";
 import type { Actor } from "../auth";
+import { closeExpiredSessions } from "./session-auto-close";
 
 export type ScheduleItem = { id: string; subjectCode: string; subjectName: string; groupName: string; hallName: string; start: string; end: string };
 export type OpenSession = { id: string; subjectCode: string; subjectName: string; hallName: string; groupCode: string; sectionNumber: number | null; startedAt: string; checkedIn: null | "present" | "late" | "review" | "rejected" };
@@ -29,6 +30,7 @@ export type SubjectAttendance = {
 
 /** Everything the student home screen needs. Identity is the verified actor; no client-supplied ids. */
 export async function getStudentDashboard(actor: Actor) {
+  await closeExpiredSessions();
   const db = adminClient();
   const tz = serverEnv().ATTENDANCE_TIMEZONE;
   const { weekday } = localParts(new Date(), tz);

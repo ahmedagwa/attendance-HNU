@@ -62,7 +62,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
           groupIds: isTA ? [] : selectedGroupIds,
           sectionNumbers: isTA ? selectedSectionNumbers : [],
           hallId: String(form.get("hallId") ?? ""),
-          lateThresholdMinutes: Number(form.get("late")),
+          closeAfterMinutes: Number(form.get("closeAfter")),
           teachingSessionId: startNew ? null : selectedLogicalId,
           startNewTeachingSession: startNew,
         },
@@ -78,7 +78,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
     }
   }
 
-  if (!subjects.length) return <p className="panel p-4 text-ink-soft">No subjects are assigned to you yet. Ask your administrator.</p>;
+  if (!subjects.length) return <p className="panel p-4 text-ink-soft">No subjects are assigned to you yet.</p>;
 
   return (
     <form onSubmit={submit} className="panel space-y-4 p-5">
@@ -104,7 +104,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
               <input type="checkbox" className="size-5 accent-teal" checked={selectedGroupIds.includes(group.id)} onChange={(event) => toggleGroup(group.id, event.target.checked)} />
               <span>{group.label}</span>
             </label>
-          )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No groups are configured under Admin → Academics → Student groups.</p>
+          )) : <p className="rounded-lg bg-warn-bg p-3 text-sm text-warn">No groups assigned.</p>
         )}
       </fieldset>
 
@@ -114,7 +114,7 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
           <label key={item.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3">
             <input type="radio" name="logical-session" className="size-4 accent-teal" checked={selectedLogicalId === item.id} onChange={() => setSessionChoice((all) => ({ ...all, [subjectId]: item.id }))} />
             <span className="font-semibold">Continue Session {item.number}</span>
-            <span className="ml-auto text-xs text-ink-soft">Same Excel column</span>
+            
           </label>
         ))}
         <label className="flex min-h-11 items-start gap-3 rounded-lg border border-line px-3 py-2">
@@ -131,8 +131,8 @@ export function NewSessionForm({ subjects, halls, groups, sections, logicalSessi
       </label>
 
       <label className="block">
-        <span className="mb-1 block text-sm font-semibold">Mark students late after</span>
-        <div className="flex items-center gap-2"><input name="late" type="number" min={0} max={180} defaultValue={15} className="input w-28" /><span>minutes</span></div>
+        <span className="mb-1 block text-sm font-semibold">Close session after</span>
+        <div className="flex items-center gap-2"><input name="closeAfter" type="number" min={1} max={180} defaultValue={10} required className="input w-28" /><span>minutes</span></div>
       </label>
 
       <div className="rounded-lg bg-chalk p-3 text-sm">

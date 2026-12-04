@@ -10,6 +10,7 @@ import { rp } from "@/lib/webauthn";
 import { serverEnv } from "@/lib/env";
 import { decryptSecret, parseMasterKey, parseQrPayload, verifyQrToken } from "@/lib/qr";
 import { claimDeviceInstallation } from "@/lib/device-installation";
+import { closeSessionIfExpired } from "@/lib/services/session-auto-close";
 
 const ATTEMPT_TTL_SECONDS = 45;
 const schema = z.strictObject({ qrPayload: z.string().min(10).max(200), installationId });
@@ -41,6 +42,10 @@ export const POST = route(async (req) => {
     await badQr(actor.id, verdict.reason, session.id);
     if (verdict.reason === "expired") throw new ApiError(400, "qr_expired", "That code has already changed. Scan the code on the screen again.");
     throw new ApiError(400, "invalid_qr", "That is not a valid attendance QR code.");
+  }
+
+  if (await closeSessionIfExpired(session.id)) {
+    throw new ApiError(409, "session_not_active", "This session has reached its closing time.");
   }
 
   // The device is claimed only AFTER the QR is proven valid, so malformed or forged requests can never bind a browser to an account.

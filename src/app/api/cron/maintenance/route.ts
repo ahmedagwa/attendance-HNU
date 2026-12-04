@@ -5,6 +5,7 @@ import { ApiError, json, route } from "@/lib/http";
 import { audit } from "@/lib/audit";
 import { logError } from "@/lib/log";
 import { processSubjectStorageCleanup } from "@/lib/services/subject-storage-cleanup";
+import { closeExpiredSessions } from "@/lib/services/session-auto-close";
 
 /** Daily job (Vercel Cron): purge raw GPS past the retention window and stale rate-limit rows. */
 export const GET = route(async (req) => {
@@ -17,6 +18,7 @@ export const GET = route(async (req) => {
   if (!secret || secret.length < 16 || given === null || !timingSafeEqual(digest(given), digest(secret))) throw new ApiError(401, "unauthenticated");
 
   const db = adminClient();
+  const sessionsAutoClosed = await closeExpiredSessions();
   const days = serverEnv().GPS_RETENTION_DAYS;
   const { data: purged, error: gpsErr } = await db.rpc("purge_raw_gps", { p_retention: `${days} days` });
   const { data: limits, error: limitErr } = await db.rpc("purge_rate_limits");
@@ -34,11 +36,12 @@ export const GET = route(async (req) => {
   }
 
   await audit(null, "maintenance.ran", "system", null, {
+    sessions_auto_closed: sessionsAutoClosed,
     gps_rows_purged: purged,
     rate_limit_rows_purged: limits,
     subject_storage_files_removed: subjectStorageFilesRemoved,
     subject_storage_files_pending: subjectStorageFilesPending,
     retention_days: days,
   });
-  return json({ gpsRowsPurged: purged, rateLimitRowsPurged: limits, subjectStorageFilesRemoved, subjectStorageFilesPending });
+  return json({ sessionsAutoClosed, gpsRowsPurged: purged, rateLimitRowsPurged: limits, subjectStorageFilesRemoved, subjectStorageFilesPending });
 });

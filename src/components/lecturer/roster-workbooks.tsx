@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Subject = { id: string; code: string; name: string };
+type Subject = { id: string; code: string; name: string; assignmentRole: "professor" | "teaching_assistant" };
 type WorkbookInfo = { id: string; subject_id: string; original_filename: string; updated_at: string };
 
 export function RosterWorkbooks({ subjects, workbooks }: { subjects: Subject[]; workbooks: WorkbookInfo[] }) {
@@ -56,7 +56,7 @@ function RosterWorkbookCard({ subject, workbook }: { subject: Subject; workbook:
   return (
     <article className="panel space-y-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div><p className="font-bold">{subject.name}</p><p className="text-xs text-ink-soft">{subject.code}</p></div>
+        <div><p className="font-bold">{subject.name}</p><p className="text-xs text-ink-soft">{subject.code} · {subject.assignmentRole === "professor" ? "Professor" : "Teaching assistant"}</p></div>
         {workbook ? <span className="pill pill-ok">Workbook connected</span> : <span className="pill pill-mute">No workbook</span>}
       </div>
       {workbook && (
